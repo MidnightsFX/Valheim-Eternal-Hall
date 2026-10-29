@@ -1,0 +1,18 @@
+{
+  "eh_monument_name": "Island Monument",
+  "eh_monument_owned": "$1's $2 Island",
+  "eh_monument_return": "Return to the Sacrificial Stones",
+  "eh_hover_travel_island": "Travel to your $1 island",
+  "eh_msg_traveling_island": "The stone pulls you beyond the edge of the world...",
+  "eh_msg_traveling_home": "You are returned to the Sacrificial Stones.",
+  "eh_msg_island_unavailable": "The way to this island is closed.",
+  "eh_msg_island_disabled": "This boss stone does not lead to an island.",
+  "eh_msg_island_full": "There is no room left beyond the edge of the world.",
+  "eh_msg_stone_inactive": "Hang the boss trophy here first.",
+  "eh_msg_stone_too_far": "Stand closer to the boss stone.",
+  "eh_msg_need_personal_kill": "You must defeat this foe yourself before its island opens to you.",
+  "eh_msg_no_return": "The Sacrificial Stones cannot be found.",
+  "eh_msg_admin_only": "Only an admin can do that.",
+  "eh_msg_no_such_island": "That player has no island of that kind.",
+  "eh_msg_regen_scheduled": "The world will be remade when the server next restarts. Islands will remain."
+}

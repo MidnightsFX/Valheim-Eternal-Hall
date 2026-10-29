@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copy to Environment.props (gitignored) and point at this machine's install.
+  Directory.Build.props probes for sensible defaults, so any entry can be left out.
+-->
+<Project ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <!-- Valheim game folder (the one containing valheim_Data / Valheim_Data). -->
+    <VALHEIM_INSTALL>/home/USER/.local/share/Steam/steamapps/common/Valheim</VALHEIM_INSTALL>
+    <!-- A BepInEx folder with core/BepInEx.dll, e.g. a Gale / r2modman profile. -->
+    <BEPINEX_PATH>/home/USER/.local/share/com.kesomannen.gale/valheim/profiles/modtest/BepInEx</BEPINEX_PATH>
+    <!-- Where Debug builds are copied. Without it publish.sh creates BepInEx/plugins inside the vanilla install. -->
+    <MOD_DEPLOYPATH>/home/USER/.local/share/com.kesomannen.gale/valheim/profiles/modtest/BepInEx/plugins</MOD_DEPLOYPATH>
+    <!-- true on a fresh machine or after a game update, so JotunnLib generates publicized_assemblies. -->
+    <ExecutePrebuild>true</ExecutePrebuild>
+  </PropertyGroup>
+</Project>
