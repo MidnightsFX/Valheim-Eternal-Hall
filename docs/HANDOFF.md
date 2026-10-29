@@ -2,7 +2,7 @@
 
 This document is the complete plan and the current state of the work. Anyone picking it up on another machine should be able to continue from here without the original session.
 
-**State as of 2026-10-29.** All code is written and the solution builds with 0 errors (Debug). **Nothing has been run in the game yet.** The work is uncommitted unless someone has committed it since.
+**State as of 2026-10-29 (second session, Windows).** All code is written and the solution builds with 0 errors (Debug) against the current game, and the build deploys to the Gale `Modtest` profile. **Nothing has been run in the game yet.** Two risks from section 7 were settled from game data instead; one of them turned out real and is now handled by `IslandWater.cs`.
 
 ---
 
@@ -100,7 +100,8 @@ These all need an island-aware equivalent:
 - **Thread-safe lookup.** `IslandSnapshot` is immutable and published with `Volatile.Write`.
   - `TryGetIsland(x, z)` rejects anything within 10,500m of the origin first.
   - It then does an O(1) dictionary lookup by slot key.
-- **Rim.** The rim radius is `slotSize/2 - 24`, which is 296m. Beyond the rim the slot is void.
+- **Rim.** The rim radius is `slotSize/2 - 40`, which is 280m. Beyond the rim the slot is void.
+  - This leaves 80m of void between neighbouring rims. That is wider than a 64m zone, which `IslandWater` needs, because it draws each zone's water as one island's sea or as void. It was 296m (`- 24`) until the second session.
 
 ### Data: `IslandData.cs` and `IslandRegistry.cs`
 - **`IslandRecord`** fields: `Id`, `OwnerId` (the PlayerProfile player ID), `OwnerName`, `Biome`, `SlotX`, `SlotZ`, `Seed`, `VirtualX`, `VirtualZ`, `LandRadius`, `CreatedUtcTicks`.
@@ -156,6 +157,21 @@ These all need an island-aware equivalent:
   - The push starts at the rim minus 80m and ends at the rim.
   - Death below y = -10 is unchanged.
 - **Water surface.** The `WaterVolume.GetWaterSurface` postfix undoes vanilla's -100m drop inside the rim. The void beyond the rim keeps the drop.
+
+### Island water drawing: `IslandWater.cs`
+- **Why.** The water shader keeps its own copy of the world edge, set as material properties rather than in code. Every water material (sea, far-water LOD, dungeon, hot tub) has:
+  - `_WaterEdge = 10500`: the shader lowers the surface past this distance from the origin. Expand World Size moves this same property to move the visible edge.
+  - `_AshlandsDistance = 12000` and `_AshlandsYOffset = 4000`: the shader blends to Ashlands colours past vanilla's Ashlands ring, the same one `WorldGenerator.IsAshlands` uses.
+  - Without a fix, every island's sea would be drawn 100m down with its floor showing, and islands in the south or far out would be tinted red, while the physics kept them afloat at 30m.
+- **Zone sea.** A `WaterVolume.SetupMaterial` postfix sets a `MaterialPropertyBlock` on the water renderer:
+  - `_WaterEdge` = 1,000,000, so the shader never drops it;
+  - each normal and `_Ashlands*` colour pair is made equal, taking the Ashlands pair for an Ashlands island and the normal pair otherwise.
+  - Vanilla's `Water` component reads the block before writing its draw distance into it, so both survive.
+- **Which water.**
+  - Sea water (no forced depth) is drawn as sea when any part of its zone lies inside an island's rim. The shader only measures from the origin, so the drawn edge follows zones, up to one zone outside the round rim. Things pushed off the island sink through flat-looking water in that strip.
+  - Water with a forced depth (pools, hot tubs, dungeon water) follows whichever island slot it stands in.
+- **Far water.** An `EnvMan.Update` postfix applies the same block to `_Environment/WaterPlane/watersurface` while the camera is in an island slot, and clears it otherwise. From an island, the void past the loaded zones therefore looks like open sea.
+- **New islands.** `IslandClientRefresh.OnSnapshotChanged` calls `RefreshLoadedWater()`, so zones loaded before an island arrived are redrawn as sea.
 
 ### Population: `IslandPopulation.cs` and `IslandMonument.cs`
 - **Monument prefab.**
@@ -307,6 +323,7 @@ EternalHall/
     IslandTerrain.cs                  Island generator, virtual sampling, shape, heights, vegetation distance
     WorldGenPatches.cs                WorldGenerator patches
     EdgePatches.cs                    Edge push/kill, ship force, water surface, wind
+    IslandWater.cs                    Water shader edge and Ashlands tint per island (zone sea, pools, far plane)
     IslandPopulation.cs               Location registration, ClearNonPlaced protection, vegetation transpiler, monument recovery
     IslandMonument.cs                 Monument prefab/location setup and component
     IslandTravel.cs                   Client teleports
@@ -354,6 +371,7 @@ Other template changes:
 | 4. Population (monument, locations, vegetation, recovery) | Done |
 | 5. Boss stone teleport and networking | Done |
 | 6. World regeneration | Done |
+| 7. Island water drawing (added in the second session) | Done |
 | In-game verification (section 8) | **Not started** |
 
 Ways the build differs from the original plan:
@@ -365,12 +383,14 @@ Ways the build differs from the original plan:
 
 ## 7. Known risks (check these first in game)
 
-1. **Water visuals past 10,500m.** If the water *shader* also lowers water beyond 10,500m from the origin, island oceans will look missing or wrong, even though the physics (`GetWaterSurface`) is patched. No shader property was found statically. If this happens, consider repositioning or hiding the zone water mesh per island, or a custom water plane.
-2. **Where the trophy is stored.** The design assumes the boss stone's trophy lives on the `BossStone_*` root ZDO (`ItemStand.m_netViewOverride`). If it doesn't:
-   - the server always answers "Hang the boss trophy here first" (`IslandNetwork.TryResolveIsland`);
-   - trophy capture and restore in `WorldRegen` miss.
+1. **Water visuals past 10,500m.** *Confirmed real from the materials and now handled by `IslandWater.cs` (see section 3).* What still needs eyes in game:
+   - island seas are flat at 30m, near and far, with no floor showing;
+   - the zone-shaped drop at the edge looks acceptable;
+   - a non-Ashlands island in the south has normal-coloured water, and the Ashlands island has Ashlands water;
+   - pools and hot tubs built on an island sit at their normal level.
 
-   Log `s_item` on the stone ZDO to check.
+   If the property block doesn't take (for example, if something else replaces it every frame), set the same values on `m_waterSurface.material` instead. That is already a per-renderer instance, because vanilla's `SetupMaterial` uses `.material`.
+2. **Where the trophy is stored.** *Verified from prefab data; no longer a risk.* In the 2026-09-09 Deep North rip, all seven `BossStone_*` prefabs have the `ItemStand` on a child `itemstand` object, with `m_netViewOverride` pointing at the root's persistent ZNetView. The trophy is on the boss stone's own ZDO, as `IslandNetwork` and `WorldRegen` assume.
 3. **Monument model.** It depends on `Vegvisir_Eikthyr` (or a fallback) being resolvable through `PrefabManager.GetPrefab` at `OnVanillaPrefabsAvailable`. The log line "Island monument cloned from …" confirms which one was used.
 4. **Ashlands island.** It is the most complex terrain function, and its lava mask and boiling sea are untested. Mistlands spires and Mountain cliffs also need a visual check.
 5. **The island `WorldGenerator`.** Building a second instance clears vanilla's static biome caches and logs "Worldgenerator version setup". Watch for side effects at world load.
@@ -387,6 +407,7 @@ Ways the build differs from the original plan:
 2. **Single player with `devcommands`.**
    1. Run `eh-island-goto Eikthyr` and check:
       - the terrain shape, beach, shallows and rim drop;
+      - the sea is drawn at 30m in the right colours, both nearby and past the loaded zones (risk 1);
       - swimming or sailing out pushes you off the edge and kills you;
       - vegetation, creatures and weather match the biome;
       - the island appears on the minimap;
@@ -423,6 +444,10 @@ Ways the build differs from the original plan:
   ilspycmd -t <Type> <Valheim>/valheim_Data/Managed/assembly_valheim.dll
   ```
   On the original machine `ilspycmd` was at `~/.dotnet/tools/ilspycmd`; it is not on PATH. `Localization` lives in `assembly_guiutils.dll` and `DUtils` in `assembly_utils.dll`.
+- **On the Windows machine** (paths under `C:\Users\carls\Documents\projects\Valheim_Stuff\`):
+  - `DecompiledProject/assembly_valheim/` holds decompiled game source, readable without `ilspycmd`.
+  - `Valheim_Rips/<date>/Assets/` holds AssetRipper exports. Prefabs are in `GameObject/`, materials in `Material/` and shader property lists in `Shader/`. Use the newest dated folder. This is how prefab fields such as `m_netViewOverride` and material values such as `_WaterEdge` were checked.
+  - `OtherModders/valheim-expand_world_size/` shows how another mod moves the world edge (`features/WorldSize.cs`, `features/WaterColor.cs`).
 - **Reference patterns in sibling repos:**
   - `Valheim_Star_Levels_Expanded/StarLevelSystem/modules/LocationReset/`: ZRpc networking, zone and location reset.
   - `Valheim-Community-Patch/ValheimCommunityPatch/Patches/`: map of the world-gen pipeline.

@@ -111,9 +111,11 @@ namespace EternalHall.modules.Islands {
             return ((long)x << 32) | (uint)z;
         }
 
-        // Ocean extends to just short of the slot edge, leaving a strip of void between neighbours.
+        // Ocean extends to 40m short of the slot edge, leaving 80m of void between neighbours. That is
+        // wider than a zone, which IslandWater relies on: it draws each zone's water as one island's sea or
+        // as void, so no zone may reach two seas.
         internal static float RimRadiusFor(int slotSize) {
-            return slotSize * 0.5f - 24f;
+            return slotSize * 0.5f - 40f;
         }
 
         internal static bool TryGetIsland(float x, float z, out IslandInfo island) {

@@ -82,6 +82,7 @@ namespace EternalHall.modules.Islands {
             foreach (IslandInfo island in added) {
                 InvalidateTerrain(island, next.SlotSize);
             }
+            IslandWater.RefreshLoadedWater();
             RefreshMinimap(next);
         }
 
