@@ -25,10 +25,11 @@ namespace EternalHall {
         public static ConfigEntry<float> ConfigPollIntervalSeconds;
 
         // Islands
-        public static ConfigEntry<bool> IslandsEnabled;
+        public static ConfigEntry<bool> BossStoneTravel;
         public static ConfigEntry<string> EnabledBossIslands;
         public static ConfigEntry<float> IslandLandRadius;
         public static ConfigEntry<int> LocationsPerIsland;
+        public static ConfigEntry<string> IslandLocationAllowList;
         public static ConfigEntry<string> IslandLocationDenyList;
         public static ConfigEntry<bool> RequirePersonalBossKill;
 
@@ -96,18 +97,26 @@ namespace EternalHall {
             // an admin editing yaml wants a short interval, a busy server wants a long one.
             ConfigPollIntervalSeconds = BindServerConfig("Config", "Config Poll Interval", 30f, "Seconds between checks for edits to this mod's yaml config files and its BepInEx config file. Lower reacts faster to a hand edit, higher does less disk work.", true, 1f, 300f);
 
-            IslandsEnabled = BindServerConfig("Islands", "Enabled", true, "Allows players to travel to their personal boss island from an activated boss stone (Shift + Use).");
+            // Off by default so islands can be handed out only by other mods (see API/) or admins. Gates
+            // the stone itself, not islands: existing islands, their monuments and admin travel all keep
+            // working when it is off.
+            BossStoneTravel = BindServerConfig("Islands", "Boss Stone Travel", false,
+                "Using an activated boss stone at the Sacrificial Stones takes the player to their own island of that boss's biome. When off, boss stones read as vanilla.");
             EnabledBossIslands = BindServerConfig("Islands", "Enabled Boss Islands", "Eikthyr,TheElder,Bonemass,DragonQueen,Yagluth,TheQueen,Fader",
-                "Comma separated boss stones that unlock an island. Valid: Eikthyr, TheElder, Bonemass, DragonQueen, Yagluth, TheQueen, Fader.");
+                "Comma separated boss stones that unlock an island when Boss Stone Travel is on. Valid: Eikthyr, TheElder, Bonemass, DragonQueen, Yagluth, TheQueen, Fader.");
             // Only read when an island is created. Each island stores its own radius, so changing this
             // never reshapes land someone has already built on.
             IslandLandRadius = BindServerConfig("Islands", "Land Radius", 160f,
                 "Radius in meters of the buildable land on newly created islands. 160 is roughly 20 zones. Existing islands keep the radius they were created with.", false, 80f, 220f);
-            LocationsPerIsland = BindServerConfig("Islands", "Locations Per Island", 4,
-                "How many of the island biome's points of interest (dungeons, camps, ruins) are placed on a newly created island.", false, 0, 12);
+            // Only read when an island is created. A mod requesting an island through the API can ask for its own
+            // locations instead; the deny list still applies to those.
+            LocationsPerIsland = BindServerConfig("Islands", "Locations Per Island", 0,
+                "How many of the island biome's points of interest (dungeons, camps, ruins) are placed on a newly created island, besides its monument. 0 places none. Each needs a free zone on the island's land, so only a few fit. Existing islands are not changed.", false, 0, 8);
+            IslandLocationAllowList = BindServerConfig("Islands", "Location Allow List", "",
+                "Comma separated location prefab names that new islands pick their locations from, such as Runestone_Boars,TrollCave02. Each island only takes the ones of its own biome. Empty picks from every location of the island's biome that is not denied.");
             IslandLocationDenyList = BindServerConfig("Islands", "Location Deny List",
-                "StartTemple,Eikthyrnir,GDKing,Bonemass,Dragonqueen,GoblinKing,Mistlands_DvergrBossEntrance1,FaderLocation,Vendor_BlackForest,Hildir_camp,BogWitch_Camp,Mistlands_Excavation1,Mistlands_Excavation2,Mistlands_Excavation3",
-                "Comma separated location prefab names that are never placed on islands. Boss altars, traders and unique quest locations belong in the main world.", null, true);
+                "Eikthyrnir,GDKing,Bonemass,Dragonqueen,GoblinKing,Mistlands_DvergrBossEntrance1,FaderLocation,Vendor_BlackForest,BogWitch_Camp,Mistlands_Excavation1,Mistlands_Excavation2,Mistlands_Excavation3",
+                "Comma separated location prefab names that are never placed on islands. Boss altars and traders belong in the main world. The Sacrificial Stones (with the boss stones), Hildir's locations and unique locations are never placed on islands whatever this says.", null, true);
             RequirePersonalBossKill = BindServerConfig("Islands", "Require Personal Boss Kill", false,
                 "When enabled a player must have personally defeated the boss (not just have the trophy hung) before its island opens for them.");
 

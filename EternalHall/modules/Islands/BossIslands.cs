@@ -51,8 +51,10 @@ namespace EternalHall.modules.Islands {
                 || string.Equals(b.Biome.ToString(), name, StringComparison.OrdinalIgnoreCase));
         }
 
+        // Whether this boss's stone offers travel. Only the stone path reads it; admin travel and islands
+        // requested through the API do not depend on it.
         internal static bool IsEnabled(BossIsland boss) {
-            if (boss == null || ValConfig.IslandsEnabled.Value == false) { return false; }
+            if (boss == null || ValConfig.BossStoneTravel.Value == false) { return false; }
             return ValConfig.EnabledBossIslands.Value
                 .Split(',')
                 .Any(s => string.Equals(s.Trim(), boss.Boss, StringComparison.OrdinalIgnoreCase));

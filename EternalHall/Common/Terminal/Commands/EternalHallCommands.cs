@@ -51,7 +51,8 @@ namespace EternalHall {
             IslandSnapshot snapshot = IslandLayout.Current;
             args.Output.Info($"{snapshot.All.Count} islands, {IslandRegistry.FreeSlotCount()} free slots, world generation {snapshot.WorldGeneration}.");
             foreach (IslandInfo island in snapshot.All.OrderBy(i => i.OwnerName).ThenBy(i => i.Biome)) {
-                args.Output.Detail($"  #{island.Id,-4} {island.Biome,-12} {island.OwnerName,-20} at {island.Center.x:0}, {island.Center.y:0}");
+                string key = island.OwnerKey.Length > 0 ? $" [{island.OwnerKey}]" : "";
+                args.Output.Detail($"  #{island.Id,-4} {island.Biome,-12} {island.OwnerName,-20} at {island.Center.x:0}, {island.Center.y:0}{key}");
             }
         }
 

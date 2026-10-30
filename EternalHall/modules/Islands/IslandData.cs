@@ -7,6 +7,9 @@ namespace EternalHall.modules.Islands {
         public int Id;
         public long OwnerId;
         public string OwnerName = "";
+        // Set on islands another mod requested through the API (for example "clans:<id>"); OwnerId is
+        // then 0. Empty on a player's boss island.
+        public string OwnerKey = "";
         public Heightmap.Biome Biome;
         public int SlotX;
         public int SlotZ;

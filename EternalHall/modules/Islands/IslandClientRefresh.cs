@@ -1,8 +1,8 @@
 using BepInEx;
 using HarmonyLib;
 using System;
-using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using UnityEngine;
@@ -21,9 +21,8 @@ namespace EternalHall.modules.Islands {
         private static float spawnWaitStarted = -1f;
         private static bool generationChecked;
 
-        private const float MinimapRegenDelay = 2f;
-        private static Coroutine pendingMinimapRegen;
-        private static bool firstSnapshotThisSession = true;
+        // Island slots drawn into the minimap texture this session; null until the map is drawn.
+        private static HashSet<string> drawnSlots;
 
         // ---------------------------------------------------------------------------------------
         // Local state: what this client last saw, per world.
@@ -32,8 +31,8 @@ namespace EternalHall.modules.Islands {
         public class ClientState {
             // "<playerID>_<worldUID>" -> world generation the player last spawned into.
             public Dictionary<string, int> WorldGenerations = new Dictionary<string, int>();
-            // "<worldUID>_<seed>" -> the islands baked into the cached minimap texture.
-            public Dictionary<string, string> MinimapSignatures = new Dictionary<string, string>();
+            // "<worldUID>_<seed>" -> the island slots baked into vanilla's cached minimap texture on disk.
+            public Dictionary<string, List<string>> MinimapSlots = new Dictionary<string, List<string>>();
         }
 
         private static ClientState state;
@@ -45,14 +44,15 @@ namespace EternalHall.modules.Islands {
                 if (state != null) { return state; }
                 try {
                     if (File.Exists(StatePath)) {
-                        state = YamlFormat.Default.Deserializer.Deserialize<ClientState>(File.ReadAllText(StatePath));
+                        // Tolerant, because older versions stored the minimap cache under another key.
+                        state = YamlFormat.Default.TolerantDeserializer.Deserialize<ClientState>(File.ReadAllText(StatePath));
                     }
                 } catch (Exception e) {
                     Logger.LogWarning($"Could not read {StatePath}: {e.Message}");
                 }
                 state ??= new ClientState();
                 state.WorldGenerations ??= new Dictionary<string, int>();
-                state.MinimapSignatures ??= new Dictionary<string, string>();
+                state.MinimapSlots ??= new Dictionary<string, List<string>>();
                 return state;
             }
         }
@@ -83,7 +83,7 @@ namespace EternalHall.modules.Islands {
                 InvalidateTerrain(island, next.SlotSize);
             }
             IslandWater.RefreshLoadedWater();
-            RefreshMinimap(next);
+            SyncMinimap();
         }
 
         private static bool Overlaps(Vector3 center, float halfExtent, IslandInfo island, int slotSize) {
@@ -106,39 +106,127 @@ namespace EternalHall.modules.Islands {
             }
         }
 
-        // Islands inside the minimap's area are drawn into its texture, which vanilla caches on disk per
-        // seed. Regenerate it when the set of islands it should show has changed since it was cached.
-        private static void RefreshMinimap(IslandSnapshot snapshot) {
-            Minimap minimap = Minimap.instance;
-            if (minimap == null || ZNet.World == null) { return; }
-            string key = $"{ZNet.World.m_uid}_{ZNet.World.m_seed}";
-            string signature = string.Join(",", snapshot.All
-                .Where(i => IslandLayout.IsInsideMinimap(i, snapshot.SlotSize))
-                .Select(i => i.Id)
-                .OrderBy(id => id));
-            // The map can be drawn before the registry arrives (a client draws it as soon as it knows the
-            // seed), in which case this session's texture lacks the islands whatever the cache said.
-            bool drawnWithoutIslands = firstSnapshotThisSession && minimap.m_hasGenerated && signature.Length > 0;
-            firstSnapshotThisSession = false;
-            State.MinimapSignatures.TryGetValue(key, out string cached);
-            if (cached == signature && drawnWithoutIslands == false) { return; }
-            State.MinimapSignatures[key] = signature;
-            SaveState();
+        // ---------------------------------------------------------------------------------------
+        // Minimap
+        // ---------------------------------------------------------------------------------------
 
-            if (minimap.m_hasGenerated == false) {
-                // Not drawn yet this session: make sure it draws fresh rather than loading the old cache.
-                Minimap.DeleteMapTextureData(ZNet.World.m_name);
-                return;
-            }
-            if (pendingMinimapRegen != null) { minimap.StopCoroutine(pendingMinimapRegen); }
-            pendingMinimapRegen = minimap.StartCoroutine(RegenerateMinimapSoon(minimap));
+        // Islands inside the minimap's area are drawn into its texture. Vanilla can only redraw the whole
+        // texture, which samples every pixel of the map on the main thread and froze every client for about
+        // six seconds whenever anyone created an island. Instead only the pixels inside slots whose island
+        // came or went are redrawn, with vanilla's own sampling, which costs milliseconds per island.
+        //
+        // Vanilla caches the texture on disk per seed, and only its own full draw writes that cache, so the
+        // client state remembers which slots that draw included. After the cache loads, the slots created
+        // since are drawn in. There are only so many slots inside the map, so this stays well under a
+        // second, and the registry always arrives while the loading screen is still up.
+
+        private static string MinimapKey => $"{ZNet.World.m_uid}_{ZNet.World.m_seed}";
+
+        private static string SlotId(IslandInfo island, int slotSize) {
+            return $"{Mathf.RoundToInt(island.Center.x)},{Mathf.RoundToInt(island.Center.y)},{slotSize / 2}";
         }
 
-        // Debounced, because a burst of island creation should cost one regeneration.
-        private static IEnumerator RegenerateMinimapSoon(Minimap minimap) {
-            yield return new WaitForSeconds(MinimapRegenDelay);
-            pendingMinimapRegen = null;
-            if (minimap != null) { minimap.ForceRegen(); }
+        // The slots the minimap should show: every island slot that overlaps its texture.
+        private static HashSet<string> MapSlots(Minimap minimap) {
+            IslandSnapshot snapshot = IslandLayout.Current;
+            float mapHalf = minimap.m_textureSize * minimap.m_pixelSize * 0.5f;
+            float half = snapshot.SlotSize * 0.5f;
+            return new HashSet<string>(snapshot.All
+                .Where(i => Math.Abs(i.Center.x) - half < mapHalf && Math.Abs(i.Center.y) - half < mapHalf)
+                .Select(i => SlotId(i, snapshot.SlotSize)));
+        }
+
+        [HarmonyPatch(typeof(Minimap), nameof(Minimap.GenerateWorldMap))]
+        private static class Minimap_GenerateWorldMap_Patch {
+            // A full draw shows whatever islands are known now, and vanilla caches it on disk.
+            private static void Postfix(Minimap __instance) {
+                if (ZNet.World == null) { return; }
+                drawnSlots = MapSlots(__instance);
+                if (FileHelpers.LocalStorageSupport != LocalStorageSupport.Supported) { return; }
+                State.MinimapSlots[MinimapKey] = drawnSlots.OrderBy(s => s, StringComparer.Ordinal).ToList();
+                SaveState();
+            }
+        }
+
+        [HarmonyPatch(typeof(Minimap), nameof(Minimap.TryLoadMinimapTextureData))]
+        private static class Minimap_TryLoadMinimapTextureData_Patch {
+            private static void Postfix(bool __result) {
+                if (__result == false || ZNet.World == null) { return; }
+                State.MinimapSlots.TryGetValue(MinimapKey, out List<string> cached);
+                drawnSlots = new HashSet<string>(cached ?? new List<string>());
+                SyncMinimap();
+            }
+        }
+
+        // Redraws the slots where the texture and the registry disagree.
+        private static void SyncMinimap() {
+            Minimap minimap = Minimap.instance;
+            if (minimap == null || drawnSlots == null || IslandRegistry.HasSnapshot == false) { return; }
+            if (WorldGenerator.instance == null) { return; }
+
+            HashSet<string> wanted = MapSlots(minimap);
+            List<string> changed = wanted.Where(s => drawnSlots.Contains(s) == false)
+                .Concat(drawnSlots.Where(s => wanted.Contains(s) == false))
+                .ToList();
+            drawnSlots = wanted;
+            if (changed.Count == 0) { return; }
+
+            Stopwatch timer = Stopwatch.StartNew();
+            int drawn = 0;
+            foreach (string slot in changed) {
+                string[] parts = slot.Split(',');
+                if (parts.Length != 3 || int.TryParse(parts[0], out int x) == false
+                    || int.TryParse(parts[1], out int z) == false || int.TryParse(parts[2], out int half) == false) { continue; }
+                if (DrawArea(minimap, x, z, half)) { drawn++; }
+            }
+            if (drawn == 0) { return; }
+            minimap.m_forestMaskTexture.Apply();
+            minimap.m_mapTexture.Apply();
+            minimap.m_heightTexture.Apply();
+            Logger.LogDebug($"Redrew {drawn} island slot(s) on the minimap in {timer.ElapsedMilliseconds} ms.");
+        }
+
+        // Redraws every pixel that samples inside the square, exactly as Minimap.GenerateWorldMap draws it.
+        // Callers Apply the textures afterwards.
+        private static bool DrawArea(Minimap minimap, int centerX, int centerZ, int half) {
+            int size = minimap.m_textureSize;
+            float pixelSize = minimap.m_pixelSize;
+            if (PixelRange(centerX, half, size, pixelSize, out int x0, out int x1) == false) { return false; }
+            if (PixelRange(centerZ, half, size, pixelSize, out int y0, out int y1) == false) { return false; }
+
+            int width = x1 - x0 + 1;
+            int height = y1 - y0 + 1;
+            Color32[] biomeColors = new Color32[width * height];
+            Color32[] maskColors = new Color32[width * height];
+            Color[] heights = new Color[width * height];
+            WorldGenerator generator = WorldGenerator.instance;
+            int textureHalf = size / 2;
+            float pixelHalf = pixelSize / 2f;
+            for (int i = 0; i < height; i++) {
+                float wy = (float)(y0 + i - textureHalf) * pixelSize + pixelHalf;
+                for (int j = 0; j < width; j++) {
+                    float wx = (float)(x0 + j - textureHalf) * pixelSize + pixelHalf;
+                    Heightmap.Biome biome = generator.GetBiome(wx, wy);
+                    float biomeHeight = generator.GetBiomeHeight(biome, wx, wy, out _);
+                    int index = i * width + j;
+                    biomeColors[index] = minimap.GetPixelColor(biome);
+                    maskColors[index] = minimap.GetMaskColor(wx, wy, biomeHeight, biome);
+                    heights[index].r = biomeHeight;
+                }
+            }
+            minimap.m_forestMaskTexture.SetPixels32(x0, y0, width, height, maskColors);
+            minimap.m_mapTexture.SetPixels32(x0, y0, width, height, biomeColors);
+            minimap.m_heightTexture.SetPixels(x0, y0, width, height, heights);
+            return true;
+        }
+
+        // The texture columns (or rows) whose sample point falls within half of center, plus one either
+        // side so rounding never leaves an edge pixel stale. Redrawing an unchanged pixel is harmless.
+        private static bool PixelRange(int center, int half, int size, float pixelSize, out int first, out int last) {
+            float offset = size / 2 - 0.5f;
+            first = Math.Max(Mathf.FloorToInt((center - half) / pixelSize + offset) - 1, 0);
+            last = Math.Min(Mathf.CeilToInt((center + half) / pixelSize + offset) + 1, size - 1);
+            return first <= last;
         }
 
         // ---------------------------------------------------------------------------------------
@@ -205,8 +293,7 @@ namespace EternalHall.modules.Islands {
                 IslandRegistry.Unload();
                 spawnWaitStarted = -1f;
                 generationChecked = false;
-                pendingMinimapRegen = null;
-                firstSnapshotThisSession = true;
+                drawnSlots = null;
             }
         }
     }

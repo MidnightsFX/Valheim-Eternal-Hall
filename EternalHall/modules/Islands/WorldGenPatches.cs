@@ -9,6 +9,12 @@ namespace EternalHall.modules.Islands {
     //
     // Vanilla treats everything past the edge as Ashlands or Deep North ocean with the floor at -400m.
     // Inside an island slot these report the island's biome, its terrain, and a biome sector for it.
+    //
+    // Other world mods prefix the same methods. Expand World Data answers GetBiome, IsAshlands and
+    // GetAshlandsOceanGradient from its own world rules, which make everything out here ocean, and registers
+    // them when a world loads, after these. HarmonyX runs every prefix even once one has skipped the original,
+    // so the last to set the result wins. These run last (Priority.Last): at an island the island's answer
+    // stands, and anywhere else they return untouched and leave the other mod's answer alone.
     internal static class WorldGenPatches {
         private static readonly Dictionary<Heightmap.Biome, BiomeSector> sectors = new Dictionary<Heightmap.Biome, BiomeSector>();
         private static readonly object sectorLock = new object();
@@ -35,6 +41,7 @@ namespace EternalHall.modules.Islands {
 
         [HarmonyPatch(typeof(WorldGenerator), nameof(WorldGenerator.GetBiome), new[] { typeof(float), typeof(float), typeof(float), typeof(bool) })]
         private static class WorldGenerator_GetBiome_Patch {
+            [HarmonyPriority(Priority.Last)]
             private static bool Prefix(WorldGenerator __instance, float wx, float wy, float oceanLevel, bool waterAlwaysOcean, ref Heightmap.Biome __result) {
                 if (__instance == IslandTerrain.Generator) { return true; }
                 if (IslandLayout.TryGetIsland(wx, wy, out IslandInfo island, out Vector2 local) == false) { return true; }
@@ -50,6 +57,7 @@ namespace EternalHall.modules.Islands {
 
         [HarmonyPatch(typeof(WorldGenerator), nameof(WorldGenerator.GetBiomeHeight))]
         private static class WorldGenerator_GetBiomeHeight_Patch {
+            [HarmonyPriority(Priority.Last)]
             private static bool Prefix(WorldGenerator __instance, float wx, float wy, ref Color mask, ref float __result) {
                 if (__instance == IslandTerrain.Generator) { return true; }
                 if (IslandLayout.TryGetIsland(wx, wy, out IslandInfo island) == false) { return true; }
@@ -62,6 +70,7 @@ namespace EternalHall.modules.Islands {
         // The island generator only: its base shape is the island's, not a continent's.
         [HarmonyPatch(typeof(WorldGenerator), nameof(WorldGenerator.GetBaseHeight))]
         private static class WorldGenerator_GetBaseHeight_Patch {
+            [HarmonyPriority(Priority.Last)]
             private static bool Prefix(WorldGenerator __instance, float wx, float wy, ref float __result) {
                 if (IslandTerrain.IsSampling(__instance) == false) { return true; }
                 __result = IslandTerrain.GetBaseHeight(wx, wy);
@@ -73,6 +82,7 @@ namespace EternalHall.modules.Islands {
         // clamps far points to the edge of its 2048 grid, which is open ocean.
         [HarmonyPatch(typeof(WorldGenerator), nameof(WorldGenerator.GetBiomeSector), new[] { typeof(float), typeof(float), typeof(bool) })]
         private static class WorldGenerator_GetBiomeSector_Float_Patch {
+            [HarmonyPriority(Priority.Last)]
             private static bool Prefix(WorldGenerator __instance, float wx, float wy, ref BiomeSector __result) {
                 if (__instance == IslandTerrain.Generator) { return true; }
                 if (TryIslandBiome(wx, wy, out Heightmap.Biome biome) == false) { return true; }
@@ -83,6 +93,7 @@ namespace EternalHall.modules.Islands {
 
         [HarmonyPatch(typeof(WorldGenerator), nameof(WorldGenerator.GetBiomeSector), new[] { typeof(Vector3), typeof(bool) })]
         private static class WorldGenerator_GetBiomeSector_Vector_Patch {
+            [HarmonyPriority(Priority.Last)]
             private static bool Prefix(WorldGenerator __instance, Vector3 worldPos, ref BiomeSector __result) {
                 if (__instance == IslandTerrain.Generator) { return true; }
                 if (TryIslandBiome(worldPos.x, worldPos.z, out Heightmap.Biome biome) == false) { return true; }
@@ -95,6 +106,7 @@ namespace EternalHall.modules.Islands {
         // which would bring their weather, boiling sea and wave damping to every island.
         [HarmonyPatch(typeof(WorldGenerator), nameof(WorldGenerator.IsAshlands))]
         private static class WorldGenerator_IsAshlands_Patch {
+            [HarmonyPriority(Priority.Last)]
             private static bool Prefix(float x, float y, ref bool __result) {
                 if (IslandLayout.TryGetIsland(x, y, out IslandInfo island) == false) { return true; }
                 __result = island.Biome == Heightmap.Biome.AshLands;
@@ -104,6 +116,7 @@ namespace EternalHall.modules.Islands {
 
         [HarmonyPatch(typeof(WorldGenerator), nameof(WorldGenerator.IsDeepnorth))]
         private static class WorldGenerator_IsDeepnorth_Patch {
+            [HarmonyPriority(Priority.Last)]
             private static bool Prefix(float x, float y, ref bool __result) {
                 if (IslandLayout.TryGetIsland(x, y, out IslandInfo island) == false) { return true; }
                 __result = island.Biome == Heightmap.Biome.DeepNorth;
@@ -114,6 +127,7 @@ namespace EternalHall.modules.Islands {
         // Positive is past the Ashlands shore, where the sea boils. Only an Ashlands island's sea does.
         [HarmonyPatch(typeof(WorldGenerator), nameof(WorldGenerator.GetAshlandsOceanGradient), new[] { typeof(float), typeof(float) })]
         private static class WorldGenerator_GetAshlandsOceanGradient_Patch {
+            [HarmonyPriority(Priority.Last)]
             private static bool Prefix(float x, float y, ref float __result) {
                 if (IslandLayout.TryGetIsland(x, y, out IslandInfo island) == false) { return true; }
                 __result = island.Biome == Heightmap.Biome.AshLands ? 1f : -1f;
@@ -124,6 +138,7 @@ namespace EternalHall.modules.Islands {
         // Deep North wave damping is a distance check from its own centre.
         [HarmonyPatch(typeof(WorldGenerator), nameof(WorldGenerator.DeepNorthWaveFade))]
         private static class WorldGenerator_DeepNorthWaveFade_Patch {
+            [HarmonyPriority(Priority.Last)]
             private static bool Prefix(float wx, float wy, ref double __result) {
                 if (IslandLayout.TryGetIsland(wx, wy, out IslandInfo island) == false) { return true; }
                 __result = island.Biome == Heightmap.Biome.DeepNorth ? 1.0 : 0.0;

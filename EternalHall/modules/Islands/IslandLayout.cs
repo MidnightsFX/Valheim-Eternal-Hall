@@ -11,6 +11,7 @@ namespace EternalHall.modules.Islands {
         internal readonly int Id;
         internal readonly long OwnerId;
         internal readonly string OwnerName;
+        internal readonly string OwnerKey;
         internal readonly Heightmap.Biome Biome;
         internal readonly int SlotX;
         internal readonly int SlotZ;
@@ -30,6 +31,7 @@ namespace EternalHall.modules.Islands {
             Id = record.Id;
             OwnerId = record.OwnerId;
             OwnerName = record.OwnerName ?? "";
+            OwnerKey = record.OwnerKey ?? "";
             Biome = record.Biome;
             SlotX = record.SlotX;
             SlotZ = record.SlotZ;
@@ -47,7 +49,8 @@ namespace EternalHall.modules.Islands {
         }
 
         public override string ToString() {
-            return $"#{Id} {Biome} owner {OwnerName} ({OwnerId}) at {Center.x:0},{Center.y:0}";
+            string owner = OwnerKey.Length > 0 ? OwnerKey : OwnerId.ToString();
+            return $"#{Id} {Biome} owner {OwnerName} ({owner}) at {Center.x:0},{Center.y:0}";
         }
     }
 
@@ -166,11 +169,6 @@ namespace EternalHall.modules.Islands {
                 .ThenBy(s => Math.Atan2(s.slot.y, s.slot.x))
                 .Select(s => s.slot)
                 .ToList();
-        }
-
-        internal static bool IsInsideMinimap(IslandInfo island, int slotSize) {
-            float half = slotSize * 0.5f;
-            return Math.Abs(island.Center.x) + half <= MinimapLimit && Math.Abs(island.Center.y) + half <= MinimapLimit;
         }
     }
 }

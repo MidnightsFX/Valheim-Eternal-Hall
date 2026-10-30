@@ -12,11 +12,12 @@ namespace EternalHall.modules.Islands {
             return point;
         }
 
-        internal static void GoToIsland(Player player, Vector3 target) {
+        // A null message travels silently, for callers that announce the trip themselves.
+        internal static bool GoToIsland(Player player, Vector3 target, string message = "$eh_msg_traveling_island") {
             Quaternion facing = Quaternion.LookRotation(-ArrivalOffset.normalized);
-            if (player.TeleportTo(target, facing, distantTeleport: true)) {
-                player.Message(MessageHud.MessageType.Center, "$eh_msg_traveling_island");
-            }
+            if (player.TeleportTo(target, facing, distantTeleport: true) == false) { return false; }
+            if (message != null) { player.Message(MessageHud.MessageType.Center, message); }
+            return true;
         }
 
         // Back to the boss stone that matches the island, or the Sacrificial Stones if the server has

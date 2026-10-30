@@ -8,14 +8,52 @@ using System.Reflection.Emit;
 using UnityEngine;
 
 namespace EternalHall.modules.Islands {
-    // Fills islands with their biome: the monument, a handful of the biome's locations, and vegetation.
+    // Fills islands with their biome: the monument, any locations asked for, and vegetation.
     //
     // Vanilla location generation only looks inside the world disc, so islands get their locations
     // registered directly when they are created. ZoneSystem then spawns them, dungeons included, the
     // first time each zone generates, exactly as it does for any other location.
+    //
+    // By default an island gets its monument and nothing else. The server's config, or a mod requesting
+    // an island through the API, can ask for a few of the biome's locations. Island locations never count
+    // against vanilla's per-location quantity, so they never cost the main world one of its own.
     internal static class IslandPopulation {
-        // Server only. Called once, when an island is created.
-        internal static void RegisterIslandLocations(IslandInfo island) {
+        // Never placed on an island, whatever the config or another mod asks for. StartTemple carries the
+        // boss stones, and Hildir's camp and her quest dungeons (Hildir_camp, _crypt, _cave,
+        // _plainsfortress) drive a quest line that expects to find them in the main world.
+        private static bool NeverOnIslands(string locationName) {
+            return locationName == "StartTemple" || locationName.StartsWith("Hildir_", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // A location's whole footprint stays at least this far from the monument at the island's centre.
+        private const float MonumentClearance = 24f;
+        private const int PointsTriedPerZone = 6;
+
+        // The locations a new island gets besides its monument.
+        internal sealed class LocationRequest {
+            // How many to place; 0 places none.
+            internal int Count;
+            // Location prefab names to pick from. Empty picks from every eligible location of the island's biome.
+            internal HashSet<string> Names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // The config's list serves every island type at once, so each island only takes the names of its own
+            // biome. A mod naming locations for one island means exactly those, whatever their biome.
+            internal bool NamesFollowBiome;
+
+            internal static LocationRequest FromConfig() {
+                return new LocationRequest() {
+                    Count = ValConfig.LocationsPerIsland.Value,
+                    Names = SplitNames(ValConfig.IslandLocationAllowList.Value),
+                    NamesFollowBiome = true,
+                };
+            }
+        }
+
+        internal static HashSet<string> SplitNames(string list) {
+            return new HashSet<string>((list ?? "").Split(',').Select(s => s.Trim()).Where(s => s.Length > 0), StringComparer.OrdinalIgnoreCase);
+        }
+
+        // Server only. Called once, when an island is created. A null request uses the server's config.
+        internal static void RegisterIslandLocations(IslandInfo island, LocationRequest request) {
             ZoneSystem zoneSystem = ZoneSystem.instance;
             if (zoneSystem == null || IslandRegistry.IsServer == false) { return; }
 
@@ -27,84 +65,110 @@ namespace EternalHall.modules.Islands {
                 Logger.LogError($"The island monument location is missing; island #{island.Id} will have no way home.");
             }
 
-            int wanted = ValConfig.LocationsPerIsland.Value;
-            if (wanted <= 0) { return; }
+            request ??= LocationRequest.FromConfig();
+            if (request.Count <= 0) { return; }
 
-            HashSet<string> deny = new HashSet<string>(
-                ValConfig.IslandLocationDenyList.Value.Split(',').Select(s => s.Trim()).Where(s => s.Length > 0),
-                StringComparer.OrdinalIgnoreCase);
-            List<ZoneSystem.ZoneLocation> candidates = zoneSystem.m_locations
-                .Where(l => l.m_enable && l.m_prefab.IsValid && l.m_quantity > 0 && l.m_unique == false && l.m_snapToWater == false
-                    && (l.m_biome & island.Biome) != 0
-                    && deny.Contains(l.m_prefab.Name) == false
-                    && l.m_prefab.Name != IslandMonument.LocationName)
-                .ToList();
+            HashSet<string> deny = SplitNames(ValConfig.IslandLocationDenyList.Value);
+            List<ZoneSystem.ZoneLocation> candidates = zoneSystem.m_locations.Where(l => IsEligible(l, island, request, deny)).ToList();
             if (candidates.Count == 0) {
-                Logger.LogDebug($"No locations are available for {island.Biome} islands.");
+                Logger.LogWarning($"Island #{island.Id} ({island.Biome}) was asked for {request.Count} locations, but none are eligible.");
                 return;
             }
 
             System.Random rng = new System.Random(island.Seed);
-            List<Vector2s> zones = LandZones(island, zoneSystem).OrderBy(_ => rng.Next()).ToList();
+            List<Vector2s> zones = FreeZones(island, zoneSystem).OrderBy(_ => rng.Next()).ToList();
 
             // Distinct locations first, weighted towards those vanilla places most often.
             List<ZoneSystem.ZoneLocation> picks = new List<ZoneSystem.ZoneLocation>();
             List<ZoneSystem.ZoneLocation> pool = new List<ZoneSystem.ZoneLocation>(candidates);
-            while (picks.Count < wanted && pool.Count > 0) {
+            while (picks.Count < request.Count && pool.Count > 0) {
                 ZoneSystem.ZoneLocation pick = WeightedPick(pool, rng);
                 picks.Add(pick);
                 pool.Remove(pick);
-                if (pool.Count == 0 && picks.Count < wanted) { pool.AddRange(candidates); }
+                if (pool.Count == 0 && picks.Count < request.Count) { pool.AddRange(candidates); }
             }
 
-            int placed = 0;
+            List<string> placed = new List<string>();
             foreach (ZoneSystem.ZoneLocation location in picks) {
-                if (TryPlace(island, location, zones, rng, zoneSystem)) { placed++; }
+                if (TryPlace(island, location, zones, rng, zoneSystem)) { placed.Add(location.m_prefab.Name); }
             }
-            Logger.LogDebug($"Registered {placed} locations on island #{island.Id}.");
+            Logger.LogDebug($"Registered {placed.Count} of {request.Count} locations on island #{island.Id}: {string.Join(", ", placed)}.");
+        }
+
+        private static bool IsEligible(ZoneSystem.ZoneLocation location, IslandInfo island, LocationRequest request, HashSet<string> deny) {
+            if (location.m_enable == false || location.m_prefab.IsValid == false) { return false; }
+            string name = location.m_prefab.Name;
+            if (NeverOnIslands(name) || deny.Contains(name) || name == IslandMonument.LocationName) { return false; }
+            // A unique location belongs to the main world, and one that snaps to water has none to snap to.
+            if (location.m_unique || location.m_snapToWater) { return false; }
+            bool biomeMatches = (location.m_biome & island.Biome) != 0;
+            if (request.Names.Count == 0) { return location.m_quantity > 0 && biomeMatches; }
+            return request.Names.Contains(name) && (request.NamesFollowBiome == false || biomeMatches);
         }
 
         private static ZoneSystem.ZoneLocation WeightedPick(List<ZoneSystem.ZoneLocation> pool, System.Random rng) {
-            double total = pool.Sum(l => Math.Sqrt(l.m_quantity));
+            // A named location vanilla never places on its own still gets a share.
+            double total = pool.Sum(l => Math.Sqrt(Math.Max(l.m_quantity, 1)));
             double roll = rng.NextDouble() * total;
             foreach (ZoneSystem.ZoneLocation location in pool) {
-                roll -= Math.Sqrt(location.m_quantity);
+                roll -= Math.Sqrt(Math.Max(location.m_quantity, 1));
                 if (roll <= 0) { return location; }
             }
             return pool[pool.Count - 1];
         }
 
-        // Zones whose centre is well inland, excluding the monument's zone and its neighbours.
-        private static IEnumerable<Vector2s> LandZones(IslandInfo island, ZoneSystem zoneSystem) {
+        // Every zone over the island that is not the monument's and holds no location yet. Vanilla keeps one
+        // location per zone, so each placed location uses up its zone.
+        private static IEnumerable<Vector2s> FreeZones(IslandInfo island, ZoneSystem zoneSystem) {
             Vector2s centerZone = ZoneSystem.GetZone(island.CenterPosition());
-            int reach = Mathf.CeilToInt(island.LandRadius / ZoneSystem.c_ZoneSize) + 1;
+            // The coast can reach 1.18 times the land radius.
+            int reach = Mathf.CeilToInt(island.LandRadius * 1.2f / ZoneSystem.c_ZoneSize);
             for (int dx = -reach; dx <= reach; dx++) {
                 for (int dz = -reach; dz <= reach; dz++) {
-                    if (Math.Abs(dx) <= 1 && Math.Abs(dz) <= 1) { continue; }
                     Vector2s zone = new Vector2s(centerZone.x + dx, centerZone.y + dz);
-                    if (zoneSystem.m_locationInstances.ContainsKey(zone)) { continue; }
-                    if (IslandTerrain.IsOnLand(island, ZoneSystem.GetZonePos(zone), 20f) == false) { continue; }
+                    if (zone == centerZone || zoneSystem.m_locationInstances.ContainsKey(zone)) { continue; }
                     yield return zone;
                 }
             }
         }
 
+        // Tries a few points in each free zone. Like vanilla, a location stays inside its zone; on top of that
+        // its whole footprint must be inland of the beach and clear of the monument.
         private static bool TryPlace(IslandInfo island, ZoneSystem.ZoneLocation location, List<Vector2s> zones, System.Random rng, ZoneSystem zoneSystem) {
             float radius = Mathf.Max(location.m_exteriorRadius, location.m_interiorRadius);
-            float spread = Mathf.Max(0f, ZoneSystem.c_ZoneSize * 0.5f - radius);
+            float spread = Mathf.Max(0f, ZoneSystem.c_ZoneSize * 0.5f - radius - 1f);
+            Vector3 monument = island.CenterPosition();
             for (int i = 0; i < zones.Count; i++) {
-                Vector2s zone = zones[i];
-                Vector3 position = ZoneSystem.GetZonePos(zone);
-                position.x += (float)(rng.NextDouble() * 2.0 - 1.0) * spread;
-                position.z += (float)(rng.NextDouble() * 2.0 - 1.0) * spread;
-                position.y = IslandTerrain.GetHeight(island, position.x, position.z, out _);
-                float altitude = position.y - ZoneSystem.c_WaterLevel;
-                if (altitude < location.m_minAltitude || altitude > location.m_maxAltitude) { continue; }
-                zoneSystem.RegisterLocation(location, position, false);
-                zones.RemoveAt(i);
-                return true;
+                Vector3 zoneCenter = ZoneSystem.GetZonePos(zones[i]);
+                for (int attempt = 0; attempt < PointsTriedPerZone; attempt++) {
+                    Vector3 position = zoneCenter;
+                    position.x += (float)(rng.NextDouble() * 2.0 - 1.0) * spread;
+                    position.z += (float)(rng.NextDouble() * 2.0 - 1.0) * spread;
+                    if (IslandTerrain.IsOnLand(island, position, radius) == false) { continue; }
+                    if (Utils.DistanceXZ(position, monument) < MonumentClearance + radius) { continue; }
+                    position.y = IslandTerrain.GetHeight(island, position.x, position.z, out _);
+                    float altitude = position.y - ZoneSystem.c_WaterLevel;
+                    if (altitude < location.m_minAltitude || altitude > location.m_maxAltitude) { continue; }
+                    zoneSystem.RegisterLocation(location, position, false);
+                    zones.RemoveAt(i);
+                    return true;
+                }
             }
             return false;
+        }
+
+        // Vanilla places a location until the world holds its quantity, counting every instance it knows of.
+        // Island instances would make it place that many fewer in the main world the next time locations
+        // generate (after a regeneration, genloc, or a mod adding locations), so they are left out of the count.
+        [HarmonyPatch(typeof(ZoneSystem), nameof(ZoneSystem.CountNrOfLocation))]
+        private static class ZoneSystem_CountNrOfLocation_Patch {
+            private static void Postfix(ZoneSystem __instance, ZoneSystem.ZoneLocation location, ref int __result) {
+                if (__result <= 0) { return; }
+                string name = location.m_prefab.Name;
+                foreach (ZoneSystem.LocationInstance instance in __instance.m_locationInstances.Values) {
+                    if (instance.m_location.m_prefab.Name == name && IslandLayout.IsInIslandSlot(instance.m_position)) { __result--; }
+                }
+            }
         }
 
         // Regenerating locations drops every unplaced location instance, which would strip an island of

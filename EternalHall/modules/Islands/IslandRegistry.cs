@@ -61,6 +61,8 @@ namespace EternalHall.modules.Islands {
                 };
             }
             Data.Islands ??= new List<IslandRecord>();
+            // Files written before islands had owner keys, or hand edited to "OwnerKey: ~".
+            foreach (IslandRecord island in Data.Islands) { island.OwnerKey ??= ""; }
             Data.BossStones ??= new Dictionary<string, float[]>();
             Data.PendingTrophies ??= new List<TrophyRecord>();
             Data.PendingTombstones ??= new List<string>();
@@ -118,11 +120,15 @@ namespace EternalHall.modules.Islands {
             IslandLayout.Publish(next);
             HasSnapshot = true;
             IslandClientRefresh.OnSnapshotChanged(previous, next);
+            IslandAPIReceiver.RaiseIslandsChanged();
         }
+
+        // Format 2 added OwnerKey.
+        private const int SnapshotFormat = 2;
 
         internal static void WriteSnapshot(ZPackage package) {
             IslandRegistryData data = Data;
-            package.Write(1);
+            package.Write(SnapshotFormat);
             package.Write(data.SlotSize);
             package.Write(data.IslandNoiseSeed);
             package.Write(data.WorldGeneration);
@@ -132,6 +138,7 @@ namespace EternalHall.modules.Islands {
                 package.Write(island.Id);
                 package.Write(island.OwnerId);
                 package.Write(island.OwnerName ?? "");
+                package.Write(island.OwnerKey ?? "");
                 package.Write((int)island.Biome);
                 package.Write(island.SlotX);
                 package.Write(island.SlotZ);
@@ -150,8 +157,8 @@ namespace EternalHall.modules.Islands {
         // Clients: replace the local snapshot with the server's.
         internal static void ApplyFromServer(ZPackage package) {
             int version = package.ReadInt();
-            if (version != 1) {
-                Logger.LogError($"The server sent an island registry in format {version}, this client understands 1. Update EternalHall.");
+            if (version != SnapshotFormat) {
+                Logger.LogError($"The server sent an island registry in format {version}, this client understands {SnapshotFormat}. Update EternalHall on both.");
                 return;
             }
             IslandRegistryData data = new IslandRegistryData();
@@ -165,6 +172,7 @@ namespace EternalHall.modules.Islands {
                     Id = package.ReadInt(),
                     OwnerId = package.ReadLong(),
                     OwnerName = package.ReadString(),
+                    OwnerKey = package.ReadString(),
                     Biome = (Heightmap.Biome)package.ReadInt(),
                     SlotX = package.ReadInt(),
                     SlotZ = package.ReadInt(),
@@ -189,8 +197,9 @@ namespace EternalHall.modules.Islands {
         // Allocation (server)
         // ---------------------------------------------------------------------------------------
 
+        // A player's boss island. Islands held by an owner key never match, even though their OwnerId is 0.
         internal static IslandRecord Find(long ownerId, Heightmap.Biome biome) {
-            return Data?.Islands.FirstOrDefault(i => i.OwnerId == ownerId && i.Biome == biome);
+            return Data?.Islands.FirstOrDefault(i => i.OwnerId == ownerId && i.Biome == biome && string.IsNullOrEmpty(i.OwnerKey));
         }
 
         // Returns the owner's island of this biome, creating it if they have none yet.
@@ -204,7 +213,51 @@ namespace EternalHall.modules.Islands {
                 }
                 return existing;
             }
+            IslandRecord record = Create(biome, ownerId, "", ownerName, null);
+            created = record != null;
+            return record;
+        }
 
+        // ---------------------------------------------------------------------------------------
+        // Islands held by an owner key (server). Another mod asks for these through the API; a key holds
+        // at most one island.
+        // ---------------------------------------------------------------------------------------
+
+        internal static IslandRecord FindByKey(string ownerKey) {
+            if (string.IsNullOrEmpty(ownerKey)) { return null; }
+            return Data?.Islands.FirstOrDefault(i => i.OwnerKey == ownerKey);
+        }
+
+        // A null locations request gives the island the locations the server's config asks for.
+        internal static IslandRecord CreateForKey(string ownerKey, string ownerName, Heightmap.Biome biome, IslandPopulation.LocationRequest locations) {
+            if (Data == null || string.IsNullOrEmpty(ownerKey) || FindByKey(ownerKey) != null) { return null; }
+            return Create(biome, 0, ownerKey, ownerName, locations);
+        }
+
+        internal static bool RenameKey(string ownerKey, string ownerName) {
+            IslandRecord record = FindByKey(ownerKey);
+            if (record == null) { return false; }
+            if (record.OwnerName == (ownerName ?? "")) { return true; }
+            record.OwnerName = ownerName ?? "";
+            PublishLocal();
+            ServerSave();
+            return true;
+        }
+
+        // Drops the key's hold on its island. The island, and everything built on it, stays where it is
+        // with no owner: deleting it would leave those builds floating over the void, and a new island in
+        // its slot would grow through them. Admins can still reach it by name.
+        internal static bool ReleaseKey(string ownerKey) {
+            IslandRecord record = FindByKey(ownerKey);
+            if (record == null) { return false; }
+            record.OwnerKey = "";
+            Logger.LogInfo($"Island #{record.Id} ({record.Biome}, {record.OwnerName}) released by {ownerKey}.");
+            PublishLocal();
+            ServerSave();
+            return true;
+        }
+
+        private static IslandRecord Create(Heightmap.Biome biome, long ownerId, string ownerKey, string ownerName, IslandPopulation.LocationRequest locations) {
             Vector2Int? slot = NextFreeSlot();
             if (slot == null) {
                 Logger.LogError("Every island slot is in use; no more islands can be created in this world.");
@@ -218,6 +271,7 @@ namespace EternalHall.modules.Islands {
                 Id = id,
                 OwnerId = ownerId,
                 OwnerName = ownerName ?? "",
+                OwnerKey = ownerKey ?? "",
                 Biome = biome,
                 SlotX = slot.Value.x,
                 SlotZ = slot.Value.y,
@@ -228,12 +282,12 @@ namespace EternalHall.modules.Islands {
                 CreatedUtcTicks = DateTime.UtcNow.Ticks,
             };
             Data.Islands.Add(record);
-            created = true;
-            Logger.LogInfo($"Created {biome} island #{id} for {ownerName} at slot {record.SlotX},{record.SlotZ}");
+            string owner = string.IsNullOrEmpty(ownerKey) ? ownerName : $"{ownerName} ({ownerKey})";
+            Logger.LogInfo($"Created {biome} island #{id} for {owner} at slot {record.SlotX},{record.SlotZ}");
 
             // The snapshot has to include the island before anything asks for its terrain.
             PublishLocal();
-            IslandPopulation.RegisterIslandLocations(IslandLayout.Current.All.First(i => i.Id == id));
+            IslandPopulation.RegisterIslandLocations(IslandLayout.Current.All.First(i => i.Id == id), locations);
             ServerSave();
             return record;
         }
@@ -286,6 +340,9 @@ namespace EternalHall.modules.Islands {
                     "world's registry and cannot be recovered. Restore the matching .eternalhall.yaml file.");
                 return false;
             }
+            record.OwnerKey ??= "";
+            // A monument can carry a key its island has since released, and the key may hold a newer island.
+            if (record.OwnerKey.Length > 0 && FindByKey(record.OwnerKey) != null) { record.OwnerKey = ""; }
             Data.Islands.Add(record);
             Data.NextId = Math.Max(Data.NextId, record.Id + 1);
             Logger.LogWarning($"Recovered missing island #{record.Id} ({record.Biome}, {record.OwnerName}) from its monument.");
