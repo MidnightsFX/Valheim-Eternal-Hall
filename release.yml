@@ -20,7 +20,7 @@ publish:
   strata-arcnxs:
     enabled: true
   thunderstore:
-    enabled: true
+    enabled: false
   nexus:
     # Both ids come from the mod page, which has to exist first: this
     # uploads a new file version, it cannot create a page. Fill them in
