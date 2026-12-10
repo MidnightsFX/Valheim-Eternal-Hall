@@ -59,10 +59,6 @@ namespace EternalHall.modules.Islands {
             IslandRegistry.ApplyFromServer(package);
         }
 
-        // ---------------------------------------------------------------------------------------
-        // Island travel
-        // ---------------------------------------------------------------------------------------
-
         // Asks for the local player's island behind a boss stone. Runs locally on a host.
         internal static void RequestIsland(string stonePrefab) {
             if (ZNet.instance == null) { return; }
@@ -96,11 +92,8 @@ namespace EternalHall.modules.Islands {
             rpc.Invoke(IslandTargetRpc, ok, target, error ?? "");
         }
 
-        // ---------------------------------------------------------------------------------------
         // Admin travel: no boss stone needed. With an owner name, goes to that player's existing island;
         // without one, to (creating if needed) the admin's own.
-        // ---------------------------------------------------------------------------------------
-
         internal static void RequestAdminIsland(string bossOrBiome, string ownerName) {
             if (ZNet.instance == null) { return; }
             if (ZNet.instance.IsServer()) {

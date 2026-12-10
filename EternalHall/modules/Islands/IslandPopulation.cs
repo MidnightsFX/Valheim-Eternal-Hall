@@ -19,10 +19,11 @@ namespace EternalHall.modules.Islands {
     // against vanilla's per-location quantity, so they never cost the main world one of its own.
     internal static class IslandPopulation {
         // Never placed on an island, whatever the config or another mod asks for. StartTemple carries the
-        // boss stones, and Hildir's camp and her quest dungeons (Hildir_camp, _crypt, _cave,
-        // _plainsfortress) drive a quest line that expects to find them in the main world.
+        // boss stones, Hildir's camp and her quest dungeons (Hildir_camp, _crypt, _cave, _plainsfortress)
+        // drive a quest line that expects to find them in the main world, and anchors are places in it.
         private static bool NeverOnIslands(string locationName) {
-            return locationName == "StartTemple" || locationName.StartsWith("Hildir_", StringComparison.OrdinalIgnoreCase);
+            return locationName == "StartTemple" || locationName.StartsWith("Hildir_", StringComparison.OrdinalIgnoreCase)
+                || Anchors.AnchorLocation.IsAnchorLocation(locationName);
         }
 
         // A location's whole footprint stays at least this far from the monument at the island's centre.
@@ -31,7 +32,6 @@ namespace EternalHall.modules.Islands {
 
         // The locations a new island gets besides its monument.
         internal sealed class LocationRequest {
-            // How many to place; 0 places none.
             internal int Count;
             // Location prefab names to pick from. Empty picks from every eligible location of the island's biome.
             internal HashSet<string> Names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -90,14 +90,14 @@ namespace EternalHall.modules.Islands {
 
             List<string> placed = new List<string>();
             foreach (ZoneSystem.ZoneLocation location in picks) {
-                if (TryPlace(island, location, zones, rng, zoneSystem)) { placed.Add(location.m_prefab.Name); }
+                if (TryPlace(island, location, zones, rng, zoneSystem)) { placed.Add(location.m_prefab.name); }
             }
             Logger.LogDebug($"Registered {placed.Count} of {request.Count} locations on island #{island.Id}: {string.Join(", ", placed)}.");
         }
 
         private static bool IsEligible(ZoneSystem.ZoneLocation location, IslandInfo island, LocationRequest request, HashSet<string> deny) {
             if (location.m_enable == false || location.m_prefab.IsValid == false) { return false; }
-            string name = location.m_prefab.Name;
+            string name = location.m_prefab.name;
             if (NeverOnIslands(name) || deny.Contains(name) || name == IslandMonument.LocationName) { return false; }
             // A unique location belongs to the main world, and one that snaps to water has none to snap to.
             if (location.m_unique || location.m_snapToWater) { return false; }
@@ -164,9 +164,9 @@ namespace EternalHall.modules.Islands {
         private static class ZoneSystem_CountNrOfLocation_Patch {
             private static void Postfix(ZoneSystem __instance, ZoneSystem.ZoneLocation location, ref int __result) {
                 if (__result <= 0) { return; }
-                string name = location.m_prefab.Name;
+                string name = location.m_prefab.name;
                 foreach (ZoneSystem.LocationInstance instance in __instance.m_locationInstances.Values) {
-                    if (instance.m_location.m_prefab.Name == name && IslandLayout.IsInIslandSlot(instance.m_position)) { __result--; }
+                    if (instance.m_location.m_prefab.name == name && IslandLayout.IsInIslandSlot(instance.m_position)) { __result--; }
                 }
             }
         }
@@ -211,12 +211,8 @@ namespace EternalHall.modules.Islands {
             }
         }
 
-        // ---------------------------------------------------------------------------------------
-        // Recovery (server)
-        // ---------------------------------------------------------------------------------------
-
-        // Rebuilds registry entries for islands whose monument exists in the world save but which the
-        // sidecar file does not know about.
+        // Server only. Rebuilds registry entries for islands whose monument exists in the world save but
+        // which the sidecar file does not know about.
         internal static IEnumerator RecoverFromMonuments() {
             List<ZDO> monuments = new List<ZDO>();
             int index = 0;

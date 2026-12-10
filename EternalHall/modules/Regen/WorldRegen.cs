@@ -25,10 +25,6 @@ namespace EternalHall.modules.Regen {
 
         internal static string BackupFolder => Path.Combine(Paths.ConfigPath, ValConfig.cfgFolder, "Backups");
 
-        // ---------------------------------------------------------------------------------------
-        // Scheduling
-        // ---------------------------------------------------------------------------------------
-
         internal static bool Schedule(string seed, string requestedBy, out string message) {
             IslandRegistryData data = IslandRegistry.Data;
             if (data == null) {
@@ -73,10 +69,6 @@ namespace EternalHall.modules.Regen {
             return true;
         }
 
-        // ---------------------------------------------------------------------------------------
-        // Applying (server, during world load)
-        // ---------------------------------------------------------------------------------------
-
         // Step 1. Runs before WorldGenerator.Initialize.
         internal static void ApplySeedChange(World world) {
             IslandRegistryData data = IslandRegistry.Data;
@@ -84,30 +76,47 @@ namespace EternalHall.modules.Regen {
             regenerating = true;
 
             if (ValConfig.BackupBeforeRegen.Value) { Backup(world); }
+            SetSeed(world, data.PendingRegen.Seed);
+        }
 
+        private static void SetSeed(World world, string seed) {
             string oldSeed = world.m_seedName;
-            world.m_seedName = data.PendingRegen.Seed;
+            world.m_seedName = seed;
             world.m_seed = world.m_seedName == "" ? 0 : world.m_seedName.GetStableHashCode();
-            data.WorldGeneration++;
-            Logger.LogWarning($"Regenerating world '{world.m_name}': seed '{oldSeed}' -> '{world.m_seedName}' (generation {data.WorldGeneration}).");
+            IslandRegistry.Data.WorldGeneration++;
+            Logger.LogWarning($"Regenerating world '{world.m_name}': seed '{oldSeed}' -> '{world.m_seedName}' (generation {IslandRegistry.Data.WorldGeneration}).");
         }
 
         // Step 2. Runs after the world save has been read, before locations are generated.
         internal static void WipeMainWorld() {
             if (regenerating == false) { return; }
+            ClearMainWorld();
+            RegenAPIReceiver.RaiseWorldRegenerated(IslandRegistry.Data.WorldGeneration, ZNet.World?.m_seedName ?? IslandRegistry.Data.PendingRegen?.Seed);
+        }
+
+        // Destroys every object outside the island slots and forgets the main world's zones and locations,
+        // keeping what carries over: the trophies on the boss stones (hung again later), tombstones (moved
+        // later) and players' own characters. Runs as the world loads, before anyone has joined.
+        private static void ClearMainWorld() {
             IslandRegistryData data = IslandRegistry.Data;
             ZDOMan zdoMan = ZDOMan.instance;
             ZoneSystem zoneSystem = ZoneSystem.instance;
 
             int tombstoneHash = "Player_tombstone".GetStableHashCode();
+            int playerHash = "Player".GetStableHashCode();
             bool keepTombstones = ValConfig.PreserveTombstonesOnRegen.Value;
             data.PendingTrophies.Clear();
             data.PendingTombstones.Clear();
 
             List<ZDO> doomed = new List<ZDO>();
+            int mapsCleared = 0;
             foreach (ZDO zdo in zdoMan.m_objectsByID.Values) {
-                if (IslandLayout.IsInIslandSlot(zdo.GetPosition())) { continue; }
                 int prefab = zdo.GetPrefab();
+                if (IslandLayout.IsInIslandSlot(zdo.GetPosition())) {
+                    if (ForgetSharedMap(zdo)) { mapsCleared++; }
+                    continue;
+                }
+                if (prefab == playerHash) { continue; }
                 BossIslands.BossIsland boss = BossIslands.ByStoneHash(prefab);
                 if (boss != null && zdo.GetInt(ZDOVars.s_item) != 0) {
                     data.PendingTrophies.Add(new TrophyRecord() {
@@ -146,8 +155,25 @@ namespace EternalHall.modules.Regen {
                 zoneSystem.ResetGlobalKeys();
             }
 
+            // The stones are about to stand somewhere else. Until the new ones are seen, monuments send
+            // players to the Sacrificial Stones' map icon instead of to empty ground.
+            data.BossStones.Clear();
+            IslandRegistry.PublishLocal();
+
             Logger.LogWarning($"Main world cleared: {doomed.Count} objects destroyed, {zonesBefore - zoneSystem.m_generatedZones.Count} zones " +
-                $"reset, {data.PendingTrophies.Count} trophies and {data.PendingTombstones.Count} tombstones kept for the new world.");
+                $"reset, {data.PendingTrophies.Count} trophies and {data.PendingTombstones.Count} tombstones kept for the new world, " +
+                $"{mapsCleared} island cartography tables cleared.");
+        }
+
+        private static readonly int MapTableHash = "piece_cartographytable".GetStableHashCode();
+
+        // A cartography table keeps the explored map of the whole world, so one on an island would hand out
+        // the old world's map. Forgetting it costs the island's own part too, which a short walk restores.
+        private static bool ForgetSharedMap(ZDO zdo) {
+            if (zdo.GetPrefab() != MapTableHash || zdo.GetByteArray(ZDOVars.s_data) == null) { return false; }
+            zdo.RemoveByteArray(ZDOVars.s_data);
+            zdo.IncreaseDataRevision();
+            return true;
         }
 
         // The regeneration only counts as done once the wiped world has been saved; the world save writes
@@ -165,7 +191,7 @@ namespace EternalHall.modules.Regen {
             regenerating = false;
         }
 
-        private static void Backup(World world) {
+        internal static void Backup(World world) {
             string target = Path.Combine(BackupFolder, $"{world.m_name}_{DateTime.Now:yyyyMMdd_HHmmss}");
             try {
                 Directory.CreateDirectory(target);
@@ -197,11 +223,8 @@ namespace EternalHall.modules.Regen {
             }
         }
 
-        // ---------------------------------------------------------------------------------------
-        // Re-linking the Sacrificial Stones (server, ongoing)
-        // ---------------------------------------------------------------------------------------
-
-        // Called periodically. Cheap: it only looks at the zones around the Sacrificial Stones.
+        // Re-links the Sacrificial Stones on the server once they generate. Called periodically, and cheap: it only
+        // looks at the zones around them.
         internal static void TickTemple() {
             ZoneSystem zoneSystem = ZoneSystem.instance;
             IslandRegistryData data = IslandRegistry.Data;

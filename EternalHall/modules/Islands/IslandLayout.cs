@@ -26,6 +26,8 @@ namespace EternalHall.modules.Islands {
         internal readonly float RimRadius;
         // Offsets the coastline noise so two islands of the same size are not the same shape.
         internal readonly Vector2 CoastNoiseOffset;
+        // See IslandRecord.TerrainVersion.
+        internal readonly int TerrainVersion;
 
         internal IslandInfo(IslandRecord record, int slotSize) {
             Id = record.Id;
@@ -42,6 +44,7 @@ namespace EternalHall.modules.Islands {
             RimRadius = IslandLayout.RimRadiusFor(slotSize);
             System.Random rng = new System.Random(record.Seed);
             CoastNoiseOffset = new Vector2((float)(rng.NextDouble() * 1000.0), (float)(rng.NextDouble() * 1000.0));
+            TerrainVersion = record.TerrainVersion;
         }
 
         internal Vector3 CenterPosition(float y = 0f) {

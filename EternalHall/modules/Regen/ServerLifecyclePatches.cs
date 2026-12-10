@@ -17,6 +17,7 @@ namespace EternalHall.modules.Regen {
         private static class ZNet_Awake_Patch {
             private static void Prefix() {
                 WorldRegen.Reset();
+                Anchors.AnchorNetwork.Reset();
                 if (ZNet.m_isServer == false || ZNet.m_world == null) { return; }
                 IslandRegistry.ServerLoad(ZNet.m_world);
                 WorldRegen.ApplySeedChange(ZNet.m_world);

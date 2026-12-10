@@ -44,7 +44,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="JotunnLib" Version="2.29.2" />
+    <PackageReference Include="JotunnLib" Version="2.30.3" />
     <!-- Taken as a Thunderstore dependency (see Package/manifest.json), not shipped. A second copy of
          YamlDotNet.dll beside another mod's is an assembly identity conflict under Mono. -->
     <PackageReference Include="YamlDotNet" Version="16.3.0" />

@@ -1,27 +1,13 @@
-﻿using BepInEx;
-using BepInEx.Configuration;
-using Jotunn.Entities;
-using Jotunn.Managers;
-using Jotunn.Utils;
-using System;
-using System.Collections;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
+﻿using BepInEx.Configuration;
 
 #pragma warning disable IDE0130
 namespace EternalHall {
 #pragma warning restore IDE0130
     internal class ValConfig {
         public static ConfigFile cfg;
-        
-        // Add Client sided config entries under here
+
         public static ConfigEntry<bool> EnableDebugMode;
         public static ConfigEntry<bool> EnableTerminalColors;
-
-        // Add Server synced config entries under here
-        public static ConfigEntry<int> InMemoryModificationsPerTick;
-        public static ConfigEntry<float> ConfigApplyDelay;
         public static ConfigEntry<float> ConfigPollIntervalSeconds;
 
         // Islands
@@ -39,63 +25,43 @@ namespace EternalHall {
         public static ConfigEntry<bool> PreserveTombstonesOnRegen;
         public static ConfigEntry<bool> ResetGlobalKeysOnRegen;
 
-        // Derived from the plugin rather than written out, because scripts/RenameSolution.ps1 only
-        // rewrites the .sln, .cs, .csproj and AssemblyInfo.cs -- it never touches Common/. A hardcoded
-        // literal here means every mod copied from this template ships with its config folder still
-        // called "EternalHall". PluginName is rewritten, so deriving it fixes that for free.
+        // Rune of Returning
+        public static ConfigEntry<bool> RuneEnabled;
+        public static ConfigEntry<string> RuneRecipe;
+        public static ConfigEntry<float> RuneActivationSeconds;
+        public static ConfigEntry<string> RuneItemRules;
+        public static ConfigEntry<bool> RuneSickness;
+        public static ConfigEntry<float> RuneSicknessSeconds;
+
+        // Anchors
+        public static ConfigEntry<bool> AnchorsEnabled;
+        public static ConfigEntry<int> AnchorsPerWorld;
+        public static ConfigEntry<float> AnchorMinDistance;
+        public static ConfigEntry<bool> AnchorMapPin;
+
         public static readonly string cfgFolder = EternalHall.PluginName;
 
         public ValConfig(ConfigFile cf) {
-            // ensure all the config values are created
             cfg = cf;
-            cfg.SaveOnConfigSet = true;
+            // Every entry is bound before the file is written once, in EternalHall.Awake: saving on every Bind is slow.
+            cfg.SaveOnConfigSet = false;
             CreateConfigValues(cf);
-            Logger.SetDebugLogging(EnableDebugMode.Value);
-
-            // Watch #1. Registering before ConfigFileWatcher.Initialize() only touches a dictionary, so
-            // ordering against YamlConfigManager.Init() does not matter.
-            ConfigFileWatcher.Register(cfg.ConfigFilePath, OnMainConfigFileChanged);
-        }
-
-        // A client must not reload: Jotunn has already replaced its in-memory values with the server's,
-        // and a reload would clobber them with whatever this machine happens to have on disk.
-        //
-        // Not routed through ConfigChangeDebouncer -- Reload raises SettingChanged per entry, and those
-        // are already debounced individually by whichever handler is attached to them.
-        private static void OnMainConfigFileChanged(string _) {
-            if (ZNet.instance == null || ZNet.instance.IsServer() == false) { return; }
-            Logger.LogInfo("Configuration file has been changed, reloading settings.");
-            cfg.Reload();
-        }
-
-        public static void SaveOnSet(bool enabled) {
-            cfg.SaveOnConfigSet = enabled;
-            cfg.Save();
         }
 
         private void CreateConfigValues(ConfigFile Config) {
-            // Debugmode
             EnableDebugMode = Config.Bind("Client config", "EnableDebugMode", false,
                 new ConfigDescription("Enables Debug logging.",
                 null,
                 new ConfigurationManagerAttributes { IsAdvanced = true }));
-            EnableDebugMode.SettingChanged += Logger.EnableDebugLogging;
-            Logger.CheckEnableDebugLogging();
+            EnableDebugMode.SettingChanged += (_, _) => Logger.SetDebugLogging(EnableDebugMode.Value);
+            Logger.SetDebugLogging(EnableDebugMode.Value);
 
-            // Read by TerminalOutput. Only affects what the console shows; the BepInEx log is always
-            // written as plain text.
             EnableTerminalColors = Config.Bind("Client config", "EnableTerminalColors", true,
                 new ConfigDescription("Colours this mod's console command output by severity.",
                 null,
                 new ConfigurationManagerAttributes { }));
 
-            // Instantiate server synced config entries here
-            InMemoryModificationsPerTick = BindServerConfig("Config", "Updates Per Tick", 20, "Number of updates per tick that are applied when modifying items or pieces.", true, 1, 150);
-            ConfigApplyDelay = BindServerConfig("Config", "Config Apply Delay", 1f, "Delay in seconds before a changed config entry is applied in-game. Coalesces a burst of rapid edits (typing, file reloads, server sync) into a single apply. Set to 0 to apply instantly.", true, 0f, 10f);
-
-            // Read by Common/Config/ConfigFileWatcher every frame, so it is bound rather than hardcoded:
-            // an admin editing yaml wants a short interval, a busy server wants a long one.
-            ConfigPollIntervalSeconds = BindServerConfig("Config", "Config Poll Interval", 30f, "Seconds between checks for edits to this mod's yaml config files and its BepInEx config file. Lower reacts faster to a hand edit, higher does less disk work.", true, 1f, 300f);
+            ConfigPollIntervalSeconds = BindServerConfig("Config", "Config Poll Interval", 30f, "Seconds between checks for edits to this config file. The server reloads an edited file and sends it to everyone.", true, 1f, 300f);
 
             // Off by default so islands can be handed out only by other mods (see API/) or admins. Gates
             // the stone itself, not islands: existing islands, their monuments and admin travel all keep
@@ -128,136 +94,63 @@ namespace EternalHall {
                 "Main world tombstones survive a regeneration and are moved next to the new Sacrificial Stones.");
             ResetGlobalKeysOnRegen = BindServerConfig("World Regeneration", "Reset Global Keys", false,
                 "Clears world progression keys (defeated bosses and similar) when the world is regenerated.");
+
+            // Read whenever a rune is used or its recipe is shown, so changes apply at once. The item itself is
+            // always registered, so turning it off never makes runes vanish from chests.
+            RuneEnabled = BindServerConfig("Rune of Returning", "Enabled", true,
+                "The Rune of Returning can be crafted at a workbench, and runes work. Off removes the recipe and silences runes already made.");
+            RuneRecipe = BindServerConfig("Rune of Returning", "Recipe", "HardAntler:1,Ectoplasm:3,Stone:10,TrophyFrostTroll:1",
+                "What a Rune of Returning costs at a workbench, as comma separated prefab:amount pairs.");
+            RuneActivationSeconds = BindServerConfig("Rune of Returning", "Activation Seconds", 5f,
+                "Seconds the rune pulls before it takes the player away. Taking any damage in that time breaks the pull. 0 is at once.", false, 0f, 60f);
+            RuneItemRules = BindServerConfig("Rune of Returning", "Item Rules", RuneRuleEverything,
+                $"What a player may carry through the rune. {RuneRuleEverything}: anything, ores and metals too. {RuneRulePortal}: the same as a portal, which turns away ores and metals unless the world lets everything through portals.",
+                new AcceptableValueList<string>(RuneRuleEverything, RuneRulePortal));
+            RuneSickness = BindServerConfig("Rune of Returning", "Transference Sickness", true,
+                "Going to an island and back by rune makes the player sick, and no rune will work for them until it passes.");
+            RuneSicknessSeconds = BindServerConfig("Rune of Returning", "Sickness Seconds", 300f,
+                "How long Transference Sickness lasts, in seconds.", false, 1f, 3600f);
+
+            // How many anchors a world gets and how far apart is fixed when its locations are generated: a new
+            // world, an admin's genloc, or a regeneration. Read at startup, when the location is registered.
+            AnchorsEnabled = BindServerConfig("Anchors", "Enabled", true,
+                "Anchors, rare standing stones in the main world, are placed in newly generated worlds, and players can attune to them so a Rune of Returning can take them there. Off leaves the stones silent.");
+            AnchorsPerWorld = BindServerConfig("Anchors", "Anchors Per World", 20,
+                "How many anchors a newly generated world gets. Applies after a restart, to worlds whose locations are generated from then on.", false, 0, 200);
+            AnchorMinDistance = BindServerConfig("Anchors", "Min Distance", 800f,
+                "Meters between anchors. Applies after a restart, to worlds whose locations are generated from then on.", false, 100f, 5000f);
+            AnchorMapPin = BindServerConfig("Anchors", "Map Pin", true,
+                "Attuning to an anchor puts a pin on the player's map.");
         }
 
-        // Every overload below marks the entry IsAdminOnly, which is what makes Jotunn's
-        // SynchronizationManager push the server's value to every client. Use cfg.Bind directly for
-        // anything that is genuinely per-machine (UI, logging, client-side toggles).
-        //
-        // The numeric overloads come in two shapes: pass a min and max for the common bounded case, or
-        // pass an AcceptableValueBase (null for unbounded) when a range is wrong for the setting.
+        internal const string RuneRuleEverything = "Everything";
+        internal const string RuneRulePortal = "PortalRules";
 
-        /// <summary>
-        /// Binds a server-synced float array within a shared range.
-        /// </summary>
-        /// <param name="category">Config file section.</param>
-        /// <param name="key">Entry name within the section.</param>
-        /// <param name="value">Default value.</param>
-        /// <param name="description">Shown in the config file and the Configuration Manager.</param>
-        /// <param name="advanced">Hides the entry behind the Advanced toggle.</param>
-        /// <param name="valMin">Lowest accepted value.</param>
-        /// <param name="valMax">Highest accepted value.</param>
-        public static ConfigEntry<float[]> BindServerConfig(string category, string key, float[] value, string description, bool advanced = false, float valMin = 0, float valMax = 150) {
+        // IsAdminOnly is what makes Jotunn sync the server's value to every client.
+        private static ConfigEntry<bool> BindServerConfig(string category, string key, bool value, string description) {
             return cfg.Bind(category, key, value,
-                new ConfigDescription(description,
-                new AcceptableValueRange<float>(valMin, valMax),
-                new ConfigurationManagerAttributes { IsAdminOnly = true, IsAdvanced = advanced })
-                );
+                new ConfigDescription(description, null, new ConfigurationManagerAttributes { IsAdminOnly = true }));
         }
 
-        /// <summary>
-        /// Binds a server-synced bool.
-        /// </summary>
-        /// <param name="category">Config file section.</param>
-        /// <param name="key">Entry name within the section.</param>
-        /// <param name="value">Default value.</param>
-        /// <param name="description">Shown in the config file and the Configuration Manager.</param>
-        /// <param name="acceptableValues">Optional constraint. Normally null for a bool.</param>
-        /// <param name="advanced">Hides the entry behind the Advanced toggle.</param>
-        public static ConfigEntry<bool> BindServerConfig(string category, string key, bool value, string description, AcceptableValueBase acceptableValues = null, bool advanced = false) {
-            return cfg.Bind(category, key, value,
-                new ConfigDescription(description,
-                    acceptableValues,
-                new ConfigurationManagerAttributes { IsAdminOnly = true, IsAdvanced = advanced })
-                );
-        }
-
-        /// <summary>
-        /// Binds a server-synced int constrained to a range.
-        /// </summary>
-        /// <param name="category">Config file section.</param>
-        /// <param name="key">Entry name within the section.</param>
-        /// <param name="value">Default value.</param>
-        /// <param name="description">Shown in the config file and the Configuration Manager.</param>
-        /// <param name="advanced">Hides the entry behind the Advanced toggle.</param>
-        /// <param name="valMin">Lowest accepted value.</param>
-        /// <param name="valMax">Highest accepted value.</param>
-        public static ConfigEntry<int> BindServerConfig(string category, string key, int value, string description, bool advanced = false, int valMin = 0, int valMax = 150) {
+        private static ConfigEntry<int> BindServerConfig(string category, string key, int value, string description, bool advanced, int valMin, int valMax) {
             return cfg.Bind(category, key, value,
                 new ConfigDescription(description,
                 new AcceptableValueRange<int>(valMin, valMax),
-                new ConfigurationManagerAttributes { IsAdminOnly = true, IsAdvanced = advanced })
-                );
+                new ConfigurationManagerAttributes { IsAdminOnly = true, IsAdvanced = advanced }));
         }
 
-        /// <summary>
-        /// Binds a server-synced int with an explicit constraint. Pass null for an unbounded value.
-        /// </summary>
-        /// <param name="category">Config file section.</param>
-        /// <param name="key">Entry name within the section.</param>
-        /// <param name="value">Default value.</param>
-        /// <param name="description">Shown in the config file and the Configuration Manager.</param>
-        /// <param name="acceptableValues">Constraint to apply, or null for no constraint.</param>
-        /// <param name="advanced">Hides the entry behind the Advanced toggle.</param>
-        public static ConfigEntry<int> BindServerConfig(string category, string key, int value, string description, AcceptableValueBase acceptableValues, bool advanced = false) {
-            return cfg.Bind(category, key, value,
-                new ConfigDescription(description,
-                acceptableValues,
-                new ConfigurationManagerAttributes { IsAdminOnly = true, IsAdvanced = advanced })
-                );
-        }
-
-        /// <summary>
-        /// Binds a server-synced float constrained to a range.
-        /// </summary>
-        /// <param name="category">Config file section.</param>
-        /// <param name="key">Entry name within the section.</param>
-        /// <param name="value">Default value.</param>
-        /// <param name="description">Shown in the config file and the Configuration Manager.</param>
-        /// <param name="advanced">Hides the entry behind the Advanced toggle.</param>
-        /// <param name="valMin">Lowest accepted value.</param>
-        /// <param name="valMax">Highest accepted value.</param>
-        public static ConfigEntry<float> BindServerConfig(string category, string key, float value, string description, bool advanced = false, float valMin = 0, float valMax = 150) {
+        private static ConfigEntry<float> BindServerConfig(string category, string key, float value, string description, bool advanced, float valMin, float valMax) {
             return cfg.Bind(category, key, value,
                 new ConfigDescription(description,
                 new AcceptableValueRange<float>(valMin, valMax),
-                new ConfigurationManagerAttributes { IsAdminOnly = true, IsAdvanced = advanced })
-                );
+                new ConfigurationManagerAttributes { IsAdminOnly = true, IsAdvanced = advanced }));
         }
 
-        /// <summary>
-        /// Binds a server-synced float with an explicit constraint. Pass null for an unbounded value.
-        /// </summary>
-        /// <param name="category">Config file section.</param>
-        /// <param name="key">Entry name within the section.</param>
-        /// <param name="value">Default value.</param>
-        /// <param name="description">Shown in the config file and the Configuration Manager.</param>
-        /// <param name="acceptableValues">Constraint to apply, or null for no constraint.</param>
-        /// <param name="advanced">Hides the entry behind the Advanced toggle.</param>
-        public static ConfigEntry<float> BindServerConfig(string category, string key, float value, string description, AcceptableValueBase acceptableValues, bool advanced = false) {
+        private static ConfigEntry<string> BindServerConfig(string category, string key, string value, string description, AcceptableValueList<string> acceptableValues = null, bool advanced = false) {
             return cfg.Bind(category, key, value,
                 new ConfigDescription(description,
                 acceptableValues,
-                new ConfigurationManagerAttributes { IsAdminOnly = true, IsAdvanced = advanced })
-                );
-        }
-
-        /// <summary>
-        /// Binds a server-synced string, optionally restricted to a fixed list of values.
-        /// </summary>
-        /// <param name="category">Config file section.</param>
-        /// <param name="key">Entry name within the section.</param>
-        /// <param name="value">Default value.</param>
-        /// <param name="description">Shown in the config file and the Configuration Manager.</param>
-        /// <param name="acceptableValues">Allowed values, or null to accept anything.</param>
-        /// <param name="advanced">Hides the entry behind the Advanced toggle.</param>
-        public static ConfigEntry<string> BindServerConfig(string category, string key, string value, string description, AcceptableValueList<string> acceptableValues = null, bool advanced = false) {
-            return cfg.Bind(category, key, value,
-                new ConfigDescription(
-                    description,
-                    acceptableValues,
-                new ConfigurationManagerAttributes { IsAdminOnly = true, IsAdvanced = advanced })
-                );
+                new ConfigurationManagerAttributes { IsAdminOnly = true, IsAdvanced = advanced }));
         }
     }
 }

@@ -1,6 +1,4 @@
 ﻿using BepInEx.Logging;
-using System;
-
 
 #pragma warning disable IDE0130
 namespace EternalHall {
@@ -8,24 +6,8 @@ namespace EternalHall {
     internal class Logger {
         public static LogLevel Level = LogLevel.Info;
 
-        public static void EnableDebugLogging(object sender, EventArgs e) {
-            CheckEnableDebugLogging();
-        }
-
-        public static void CheckEnableDebugLogging() {
-            if (ValConfig.EnableDebugMode.Value) {
-                Level = LogLevel.Debug;
-            } else {
-                Level = LogLevel.Info;
-            }
-        }
-
         public static void SetDebugLogging(bool state) {
-            if (state) {
-                Level = LogLevel.Debug;
-            } else {
-                Level = LogLevel.Info;
-            }
+            Level = state ? LogLevel.Debug : LogLevel.Info;
         }
 
         public static void LogDebug(string message) {
@@ -33,6 +15,7 @@ namespace EternalHall {
                 EternalHall.Log.LogInfo("[DEBUG]" + message);
             }
         }
+
         public static void LogInfo(string message) {
             if (Level >= LogLevel.Info) {
                 EternalHall.Log.LogInfo(message);

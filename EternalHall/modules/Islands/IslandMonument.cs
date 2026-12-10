@@ -29,6 +29,7 @@ namespace EternalHall.modules.Islands {
         internal static readonly int KeyLandRadius = "EH_LandRadius".GetStableHashCode();
         internal static readonly int KeyNoiseSeed = "EH_NoiseSeed".GetStableHashCode();
         internal static readonly int KeySlotSize = "EH_SlotSize".GetStableHashCode();
+        internal static readonly int KeyTerrainVersion = "EH_TerrainVersion".GetStableHashCode();
 
         private ZNetView m_nview;
 
@@ -107,6 +108,7 @@ namespace EternalHall.modules.Islands {
             zdo.Set(KeyVirtualX, island.Virtual.x);
             zdo.Set(KeyVirtualZ, island.Virtual.y);
             zdo.Set(KeyLandRadius, island.LandRadius);
+            zdo.Set(KeyTerrainVersion, island.TerrainVersion);
             zdo.Set(KeyNoiseSeed, snapshot.NoiseSeed);
             zdo.Set(KeySlotSize, snapshot.SlotSize);
         }
@@ -128,6 +130,8 @@ namespace EternalHall.modules.Islands {
                 VirtualX = zdo.GetFloat(KeyVirtualX),
                 VirtualZ = zdo.GetFloat(KeyVirtualZ),
                 LandRadius = zdo.GetFloat(KeyLandRadius),
+                // A monument stamped before terrain versions existed has none, and its island the original shapes.
+                TerrainVersion = zdo.GetInt(KeyTerrainVersion, 0),
                 CreatedUtcTicks = System.DateTime.UtcNow.Ticks,
             };
         }

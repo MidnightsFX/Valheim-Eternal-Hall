@@ -19,8 +19,8 @@ namespace EternalHall {
     // Everything here is main thread only.
     public static class IslandAPIReceiver {
         // Bumped when a method is added or changes meaning, so a facade can tell what it is talking to.
-        // 2 added RequestIslandWithLocations.
-        public const int ApiVersion = 2;
+        // 2 added RequestIslandWithLocations, 3 the world regeneration events (RegenAPIReceiver).
+        public const int ApiVersion = 3;
 
         private class MonumentHandler {
             internal string Prefix;
@@ -47,9 +47,7 @@ namespace EternalHall {
             return BossIslands.All.Select(b => b.Biome.ToString()).ToList();
         }
 
-        // ---------------------------------------------------------------------------------------
-        // Server only
-        // ---------------------------------------------------------------------------------------
+        // The requests and releases below work on the server only.
 
         // Returns the key's island of this type, creating it if the key has none. Keys:
         //   success (bool), created (bool), error (string, "" on success), island (map, or null).
@@ -101,9 +99,7 @@ namespace EternalHall {
             return IslandRegistry.IsServer && IslandRegistry.ReleaseKey(ownerKey);
         }
 
-        // ---------------------------------------------------------------------------------------
-        // Any machine
-        // ---------------------------------------------------------------------------------------
+        // The lookups below work on any machine.
 
         public static Dictionary<string, object> GetIsland(string ownerKey) {
             if (string.IsNullOrEmpty(ownerKey)) { return null; }
@@ -156,10 +152,6 @@ namespace EternalHall {
         public static void RemoveIslandsChangedListener(Action listener) {
             changeListeners.Remove(listener);
         }
-
-        // ---------------------------------------------------------------------------------------
-        // Used by the rest of the mod
-        // ---------------------------------------------------------------------------------------
 
         internal static void RaiseIslandsChanged() {
             foreach (Action listener in changeListeners.ToArray()) {

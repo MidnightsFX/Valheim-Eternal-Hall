@@ -26,10 +26,6 @@ namespace EternalHall.modules.Islands {
 
         internal static bool IsServer => ZNet.instance != null && ZNet.instance.IsServer();
 
-        // ---------------------------------------------------------------------------------------
-        // Loading and saving (server)
-        // ---------------------------------------------------------------------------------------
-
         internal static string SidecarPathFor(World world) {
             string folder;
             if (world.m_fileSource == FileHelpers.FileSource.Local) {
@@ -46,7 +42,8 @@ namespace EternalHall.modules.Islands {
             Data = null;
             try {
                 if (File.Exists(sidecarPath)) {
-                    Data = YamlFormat.Default.Deserializer.Deserialize<IslandRegistryData>(File.ReadAllText(sidecarPath));
+                    // Tolerant: a key an older version wrote and this one no longer has is skipped, not the whole file.
+                    Data = YamlFormat.Deserializer.Deserialize<IslandRegistryData>(File.ReadAllText(sidecarPath));
                     Logger.LogInfo($"Loaded {Data?.Islands?.Count ?? 0} islands from {sidecarPath}");
                 }
             } catch (Exception e) {
@@ -66,6 +63,9 @@ namespace EternalHall.modules.Islands {
             Data.BossStones ??= new Dictionary<string, float[]>();
             Data.PendingTrophies ??= new List<TrophyRecord>();
             Data.PendingTombstones ??= new List<string>();
+            Data.Anchors ??= new modules.Anchors.AnchorData();
+            Data.Anchors.Places ??= new Dictionary<string, float[]>();
+            Data.Anchors.Attuned ??= new Dictionary<long, List<string>>();
             if (Data.SlotSize <= 0) { Data.SlotSize = IslandLayout.DefaultSlotSize; }
             PublishLocal();
         }
@@ -76,7 +76,7 @@ namespace EternalHall.modules.Islands {
                 Directory.CreateDirectory(Path.GetDirectoryName(sidecarPath));
                 string tmp = sidecarPath + ".tmp";
                 File.WriteAllText(tmp, "# EternalHall island registry. Written by the game; edit only while the server is stopped.\n" +
-                    YamlFormat.Default.Serializer.Serialize(Data));
+                    YamlFormat.Serializer.Serialize(Data));
                 if (File.Exists(sidecarPath)) { File.Delete(sidecarPath); }
                 File.Move(tmp, sidecarPath);
             } catch (Exception e) {
@@ -90,10 +90,6 @@ namespace EternalHall.modules.Islands {
             HasSnapshot = false;
             IslandLayout.Publish(IslandSnapshot.Empty);
         }
-
-        // ---------------------------------------------------------------------------------------
-        // Snapshots
-        // ---------------------------------------------------------------------------------------
 
         // Rebuilds the snapshot the terrain code reads from the server's data, then tells every client.
         internal static void PublishLocal() {
@@ -123,8 +119,8 @@ namespace EternalHall.modules.Islands {
             IslandAPIReceiver.RaiseIslandsChanged();
         }
 
-        // Format 2 added OwnerKey.
-        private const int SnapshotFormat = 2;
+        // Format 2 added OwnerKey, 3 TerrainVersion.
+        private const int SnapshotFormat = 3;
 
         internal static void WriteSnapshot(ZPackage package) {
             IslandRegistryData data = Data;
@@ -146,6 +142,7 @@ namespace EternalHall.modules.Islands {
                 package.Write(island.VirtualX);
                 package.Write(island.VirtualZ);
                 package.Write(island.LandRadius);
+                package.Write(island.TerrainVersion);
             }
             package.Write(data.BossStones.Count);
             foreach (KeyValuePair<string, float[]> stone in data.BossStones) {
@@ -180,6 +177,7 @@ namespace EternalHall.modules.Islands {
                     VirtualX = package.ReadSingle(),
                     VirtualZ = package.ReadSingle(),
                     LandRadius = package.ReadSingle(),
+                    TerrainVersion = package.ReadInt(),
                 });
             }
             int stones = package.ReadInt();
@@ -192,10 +190,6 @@ namespace EternalHall.modules.Islands {
             Apply(BuildSnapshot(data));
             Logger.LogDebug($"Received {count} islands from the server (world generation {data.WorldGeneration}).");
         }
-
-        // ---------------------------------------------------------------------------------------
-        // Allocation (server)
-        // ---------------------------------------------------------------------------------------
 
         // A player's boss island. Islands held by an owner key never match, even though their OwnerId is 0.
         internal static IslandRecord Find(long ownerId, Heightmap.Biome biome) {
@@ -218,11 +212,7 @@ namespace EternalHall.modules.Islands {
             return record;
         }
 
-        // ---------------------------------------------------------------------------------------
-        // Islands held by an owner key (server). Another mod asks for these through the API; a key holds
-        // at most one island.
-        // ---------------------------------------------------------------------------------------
-
+        // Islands held by an owner key, which another mod asks for through the API. A key holds at most one island.
         internal static IslandRecord FindByKey(string ownerKey) {
             if (string.IsNullOrEmpty(ownerKey)) { return null; }
             return Data?.Islands.FirstOrDefault(i => i.OwnerKey == ownerKey);
@@ -266,7 +256,6 @@ namespace EternalHall.modules.Islands {
 
             int id = Data.NextId++;
             int seed = new System.Random(unchecked(Data.IslandNoiseSeed * 31 + id * 7919)).Next();
-            Vector2 virtualCenter = IslandTerrain.PickVirtualCenter(biome, seed);
             IslandRecord record = new IslandRecord() {
                 Id = id,
                 OwnerId = ownerId,
@@ -276,11 +265,14 @@ namespace EternalHall.modules.Islands {
                 SlotX = slot.Value.x,
                 SlotZ = slot.Value.y,
                 Seed = seed,
-                VirtualX = virtualCenter.x,
-                VirtualZ = virtualCenter.y,
                 LandRadius = Mathf.Clamp(ValConfig.IslandLandRadius.Value, 80f, IslandLayout.RimRadiusFor(Data.SlotSize) - 60f),
                 CreatedUtcTicks = DateTime.UtcNow.Ticks,
+                TerrainVersion = IslandTerrain.CurrentTerrainVersion,
             };
+            // Last, because an Ashlands island tries places out with the rest of the record already set.
+            Vector2 virtualCenter = IslandTerrain.PickVirtualCenter(record, Data.SlotSize, Data.IslandNoiseSeed);
+            record.VirtualX = virtualCenter.x;
+            record.VirtualZ = virtualCenter.y;
             Data.Islands.Add(record);
             string owner = string.IsNullOrEmpty(ownerKey) ? ownerName : $"{ownerName} ({ownerKey})";
             Logger.LogInfo($"Created {biome} island #{id} for {owner} at slot {record.SlotX},{record.SlotZ}");

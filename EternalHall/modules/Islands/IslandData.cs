@@ -18,6 +18,10 @@ namespace EternalHall.modules.Islands {
         public float VirtualZ;
         public float LandRadius;
         public long CreatedUtcTicks;
+        // How the terrain is shaped (IslandTerrain.CurrentTerrainVersion when created). Fixed for the island's
+        // life, so an update that changes the shapes never moves land under what someone built. Missing from
+        // older saves, which reads as 0: the original shapes.
+        public int TerrainVersion;
     }
 
     // A trophy that was hung on a boss stone before the world was regenerated, waiting to be hung on the
@@ -55,5 +59,7 @@ namespace EternalHall.modules.Islands {
         // ZDO ids ("user:id") of main world tombstones kept through a regeneration, waiting to be moved
         // next to the new Sacrificial Stones.
         public List<string> PendingTombstones = new List<string>();
+        // The main world's anchors players have attuned to. Missing from files written before anchors existed.
+        public modules.Anchors.AnchorData Anchors = new modules.Anchors.AnchorData();
     }
 }

@@ -6,8 +6,8 @@ commands on a dedicated server.
 
 ## Adding a command
 
-Add a `partial TerminalManager` file under `Commands/` and call your registration method from
-`RegisterCommands()` in `ExampleCommands.cs`:
+Add a `partial TerminalManager` file under `Commands/` and call its registration method from
+`RegisterCommands()` in `EternalHallCommands.cs`:
 
 ```csharp
 internal static partial class TerminalManager {
@@ -40,8 +40,8 @@ internal static partial class TerminalManager {
 | `requiresAdmin` | Gate the relay on the server's admin list. |
 | `aliases` | Extra names that run the same action, hidden from help and autocomplete. |
 
-Change `TerminalManager.CommandPrefix` to something short and unique to your mod. Grouping every
-command under one prefix is what makes them findable by tab-completion.
+Every command starts with `TerminalManager.CommandPrefix` (`eh`), which keeps them together in
+tab-completion.
 
 ## Output
 
@@ -73,8 +73,8 @@ server-owned state is otherwise untypeable anywhere. Vanilla does have a relay (
 dedicated server, so it cannot be used for this.
 
 The request carries the requesting player's position, exposed as `args.Center` / `args.HasCenter` —
-the only centre point a headless server can act around. `jms-worldinfo` in `ExampleCommands.cs` is a
-worked example.
+the only centre point a headless server can act around. `eh-regen` uses it to say where the request
+came from.
 
 ## Cheat commands
 
@@ -95,15 +95,3 @@ gate.
   `strArray[1]` for both `tabCycle` and `updateSearch`, so `TerminalManager` prefixes both and corrects
   `word` as well as `options` — `tabCycle` rewrites the input from the caret back by `word.Length`, so
   leaving `word` pointing at argument 1 mangles the line from argument 2 onward.
-
-## Dropping this into another mod
-
-Copy `Common/Terminal/`, then:
-
-1. Add a `ConfigEntry<bool> EnableTerminalColors` to your config class (`TerminalOutput` reads it and
-   falls back to plain text if it is null).
-2. Make sure your `Logger` exposes `LogDebug` / `LogInfo` / `LogWarning` / `LogError`.
-3. Call `TerminalManager.Init()` from `Awake`.
-
-It patches Harmony itself with a private instance rather than `[HarmonyPatch]` attributes, so a plugin
-that also calls `Harmony.CreateAndPatchAll(assembly)` will not apply the tab prefixes a second time.

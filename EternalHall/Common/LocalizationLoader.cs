@@ -1,41 +1,31 @@
 ﻿using Jotunn.Entities;
-using Jotunn.Managers;
-using EternalHall;
-using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading.Tasks;
 
 namespace EternalHall.Common {
     internal static class LocalizationLoader {
 
         internal static string LocalizationFolder = "Localizations";
 
-        // This loads all localizations within the localization directory.
-        // Localizations should be plain JSON objects with each of the two required entries being separate eg:
-        // "item_sword": "sword-name-here",
-        // "item_sword_description": "sword-description-here",
-        // the localization file itself should be a case matched language as defined by one of the "folder" language names from here:
-        // https://valheim-modding.github.io/Jotunn/data/localization/language-list.html
+        // Loads the embedded Localizations/<Language>.json files, named as Jotunn's language list names them. Each is
+        // also written to BepInEx/config/EternalHall/Localizations, where a server owner can edit the text: an edited
+        // file is kept, gaining keys an update adds and losing keys it drops.
         internal static void AddLocalizations() {
             CustomLocalization Localization = EternalHall.Localization;
 
-            // Ensure localization folder exists
             var translationFolder = Path.Combine(BepInEx.Paths.ConfigPath, ValConfig.cfgFolder, LocalizationFolder);
             Directory.CreateDirectory(translationFolder);
             foreach (string embeddedResource in Assembly.GetExecutingAssembly().GetManifestResourceNames()) {
                 if (!embeddedResource.Contains(LocalizationFolder)) { continue; }
-                // Read the localization file
 
                 string localization = ReadEmbeddedResourceFile(embeddedResource);
-                // since I use comments in the localization that are not valid JSON those need to be stripped
+                // The files may hold // comments, which are not JSON.
                 string cleaned_localization = Regex.Replace(localization, @"\/\/.*", "");
                 Dictionary<string, string> internal_localization = SimpleJson.SimpleJson.DeserializeObject<Dictionary<string, string>>(cleaned_localization);
-                // Just the localization name
+                // EternalHall.Localizations.English.json
                 var localization_name = embeddedResource.Split('.');
                 if (File.Exists($"{translationFolder}/{localization_name[2]}.json")) {
                     string cached_translation_file = File.ReadAllText($"{translationFolder}/{localization_name[2]}.json");
@@ -80,9 +70,6 @@ namespace EternalHall.Common {
             return cached_localization;
         }
 
-        // This reads an embedded file resource name, these are all resources packed into the DLL
-        // they all have a format following this:
-        // ValheimArmory.localizations.English.json
         private static string ReadEmbeddedResourceFile(string filename) {
             using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(filename);
             using var reader = new StreamReader(stream);

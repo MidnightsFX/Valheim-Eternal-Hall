@@ -27,8 +27,6 @@ namespace EternalHall.modules.Islands {
 
         private static readonly Dictionary<int, BossIsland> byStoneHash = All.ToDictionary(b => b.StonePrefab.GetStableHashCode());
 
-        internal static readonly HashSet<int> StoneHashes = new HashSet<int>(byStoneHash.Keys);
-
         internal static BossIsland ByStonePrefab(string prefab) {
             return All.FirstOrDefault(b => string.Equals(b.StonePrefab, prefab, StringComparison.OrdinalIgnoreCase));
         }

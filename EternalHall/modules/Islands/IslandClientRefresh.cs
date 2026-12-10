@@ -24,10 +24,7 @@ namespace EternalHall.modules.Islands {
         // Island slots drawn into the minimap texture this session; null until the map is drawn.
         private static HashSet<string> drawnSlots;
 
-        // ---------------------------------------------------------------------------------------
-        // Local state: what this client last saw, per world.
-        // ---------------------------------------------------------------------------------------
-
+        // What this client last saw, per world.
         public class ClientState {
             // "<playerID>_<worldUID>" -> world generation the player last spawned into.
             public Dictionary<string, int> WorldGenerations = new Dictionary<string, int>();
@@ -45,7 +42,7 @@ namespace EternalHall.modules.Islands {
                 try {
                     if (File.Exists(StatePath)) {
                         // Tolerant, because older versions stored the minimap cache under another key.
-                        state = YamlFormat.Default.TolerantDeserializer.Deserialize<ClientState>(File.ReadAllText(StatePath));
+                        state = YamlFormat.Deserializer.Deserialize<ClientState>(File.ReadAllText(StatePath));
                     }
                 } catch (Exception e) {
                     Logger.LogWarning($"Could not read {StatePath}: {e.Message}");
@@ -60,15 +57,11 @@ namespace EternalHall.modules.Islands {
         private static void SaveState() {
             try {
                 Directory.CreateDirectory(Path.GetDirectoryName(StatePath));
-                File.WriteAllText(StatePath, YamlFormat.Default.Serializer.Serialize(State));
+                File.WriteAllText(StatePath, YamlFormat.Serializer.Serialize(State));
             } catch (Exception e) {
                 Logger.LogWarning($"Could not save {StatePath}: {e.Message}");
             }
         }
-
-        // ---------------------------------------------------------------------------------------
-        // Snapshot changes
-        // ---------------------------------------------------------------------------------------
 
         internal static void OnSnapshotChanged(IslandSnapshot previous, IslandSnapshot next) {
             HashSet<int> known = new HashSet<int>(previous.All.Select(i => i.Id));
@@ -105,10 +98,6 @@ namespace EternalHall.modules.Islands {
                 heightmap.Poke();
             }
         }
-
-        // ---------------------------------------------------------------------------------------
-        // Minimap
-        // ---------------------------------------------------------------------------------------
 
         // Islands inside the minimap's area are drawn into its texture. Vanilla can only redraw the whole
         // texture, which samples every pixel of the map on the main thread and froze every client for about
@@ -229,10 +218,6 @@ namespace EternalHall.modules.Islands {
             return first <= last;
         }
 
-        // ---------------------------------------------------------------------------------------
-        // Spawning
-        // ---------------------------------------------------------------------------------------
-
         [HarmonyPatch(typeof(Game), nameof(Game.FindSpawnPoint))]
         private static class Game_FindSpawnPoint_Patch {
             private static bool Prefix(Game __instance, ref Vector3 point, ref bool usedLogoutPoint, ref bool __result) {
@@ -284,6 +269,7 @@ namespace EternalHall.modules.Islands {
             if (Minimap.instance != null && Minimap.instance.m_hasGenerated) {
                 Minimap.instance.Reset();
             }
+            RegenAPIReceiver.RaisePlayerWorldReset(generation);
         }
 
         // Back to a clean slate when leaving a world.

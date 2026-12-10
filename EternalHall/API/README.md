@@ -1,4 +1,4 @@
-# Eternal Hall - Island API
+# Eternal Hall - Island and Regeneration API
 
 ## Overview
 
@@ -28,6 +28,8 @@ collides with another mod's, for example `"clans:1234"`. A key holds at most one
 | `GetIsland`, `GetIslands`, `GetIslandAt`, `GetIslandTypes`, `IsReady`, `IslandsChanged` | Anywhere (the island list is synced to every client) |
 | `TravelTo` | Client: moves the local player |
 | `RegisterMonumentHandler` | Client: register it on every client |
+| `RegenAPI.WorldRegenerated` | Raised on the server or host |
+| `RegenAPI.PlayerWorldReset` | Raised on each player's machine, for its own character |
 
 Requests are server only on purpose. Check on your own server that the player may have an island (rank, payment,
 cooldowns), then ask Eternal Hall there. A client cannot request islands by calling Eternal Hall directly.
@@ -130,11 +132,48 @@ longest matching prefix wins. A released island has no key, so its monument goes
 IslandAPI.IslandsChanged += RefreshMyUi;   // any machine: an island was created, renamed or released
 ```
 
+## When the main world is regenerated (API version 3)
+
+`RegenAPI`, in the same `API.cs`, tells your mod when an admin's `eh-regen` has replaced the main world: everything
+outside the islands is gone and the world has a new seed. If your mod keeps anything about the old main world (positions, places players found, per-world
+progress tied to a spot), forget it in one of these two events. Islands and everything built on them are not touched,
+so data about islands can stay.
+
+```csharp
+// Server (or host): data your mod keeps on the server.
+RegenAPI.WorldRegenerated += regeneration =>
+{
+    // regeneration.Generation: how many times this world has been regenerated, this time included
+    // regeneration.Seed:       the main world's new seed
+    MyServerData.ForgetMainWorldPlaces();
+};
+
+// Each player's machine: data your mod keeps with the character (custom data, map pins of its own).
+RegenAPI.PlayerWorldReset += reset =>
+{
+    PlayerProfile profile = Game.instance.GetPlayerProfile();   // the player may not have spawned yet
+    MyCharacterData.ForgetMainWorldPlaces(profile);
+};
+```
+
+- **`WorldRegenerated`** is raised on the server once the main world has been cleared and given its new seed, before
+  the new world's dungeons, camps and other locations are placed: while the world loads at the next server start,
+  before anyone has joined. It is never raised on a client of a dedicated server.
+- **`PlayerWorldReset`** is raised on a player's machine once Eternal Hall has reset that character's logout point, bed
+  and map in the old main world, as they next join that world and before their character spawns: use
+  `Game.instance.GetPlayerProfile()`, not `Player.m_localPlayer`. It comes once per character and regeneration, and not
+  at all for a character joining the world for the first time.
+- A host gets both: `WorldRegenerated` first, then `PlayerWorldReset` for its own character.
+- Subscribe once, for example in your plugin's `Awake`; the events outlive worlds. `-=` unsubscribes. A handler that
+  throws is logged and does not stop the others.
+- Against an Eternal Hall older than API version 3, subscribing does nothing.
+
 ## Versions
 
-`IslandAPI.ApiVersion` is the installed Eternal Hall's API version (0 when it is not installed). This is version 2.
+`IslandAPI.ApiVersion` is the installed Eternal Hall's API version (0 when it is not installed). This is version 3.
 
 | Version | Added |
 | --- | --- |
-| 1 | Everything above except locations |
+| 1 | The island API, without locations |
 | 2 | `RequestIsland` with `EHIslandLocations`, and `EHIslandErrors.Unsupported` |
+| 3 | `RegenAPI.WorldRegenerated` and `RegenAPI.PlayerWorldReset` |
